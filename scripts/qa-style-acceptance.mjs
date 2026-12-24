@@ -1134,7 +1134,7 @@ check('atomic write preserves tab indentation and absence of trailing newline', 
   assert.equal(JSON.parse(text).chatLayout.bubbleScale, 0.7);
 });
 
-known('STYLE-QA-01', 'BOM-prefixed project is accepted and its BOM preserved by style set', () => {
+check('STYLE-QA-01 BOM-prefixed project is accepted and its BOM preserved by style set', () => {
   const doc = baseDoc();
   const raw = `\uFEFF${JSON.stringify(doc, null, 2)}\r\n`;
   const file = writeProject('format-bom', doc, { raw });
@@ -1467,7 +1467,7 @@ check('preset import supports desktop {speakers,annotations}, ui.presets project
   assert.equal(noOut.json.error.code, 'CLI_USAGE');
 });
 
-known('STYLE-QA-02', 'preset save/apply merges catalog style defaults (bubbleShadow/textShadow/nameFontWeight/nameFontFamily) into the saved style', () => {
+check('STYLE-QA-02 preset save/apply merges catalog style defaults (bubbleShadow/textShadow/nameFontWeight/nameFontFamily) into the saved style', () => {
   const file = copyBase('preset-default-guard', (d) => {
     delete d.speakers.A.style.nameFontFamily;
     delete d.speakers.A.style.bubbleShadow;
