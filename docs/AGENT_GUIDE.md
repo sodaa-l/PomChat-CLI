@@ -131,14 +131,23 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
   `background.slides[i].<field>`、`fontPresets.<id>.<field>`。字符串字段允许裸值（`#ff0000`、`dark`、`"Segoe UI", sans-serif`）；
   数字/布尔/数组用 JSON 字面量（`1.25`、`true`、`["#111","#222"]`）；负数可直接写（`-30`）。
   `style set` 只改已存在父对象（不创建 speaker/slide/fontPreset；可创建已有 speaker 的 `style` 或工程的 `chatLayout`/`background`）。
+  `style list/get/set` 只展开工程里实际写出的 speakers：隐式 `ANNOTATION`（如 `init` 模板只有 A/B）不会出现在 `style list` 中，
+  此时 `style get speakers.ANNOTATION...` 报 `STYLE_INVALID_PATH`；先 `style preset apply ... --annotation`（会创建
+  `speakers.ANNOTATION`）或手写该 speaker 后再按路径查看/修改。
   `set-batch --json-patch` 支持路径映射 `{"path":value}` 或嵌套片段 `{"chatLayout":{"bubbleScale":1.2}}`，
   多字段**原子**（任一失败整批不写）；`--dry-run` 校验并报告但不写。
+  读取工程/预设文件时会剥离前导 UTF-8 BOM（`validate`/`info`/`style`/`still`/`render` 均可读 BOM 工程）；`style` 写回时保留原 BOM 与缩进/换行/末尾换行。
 - **输出/错误/退出码**：`--json` 单对象；退出码 0 成功、1 运行/字段/校验错误、2 用法错误。
   路径/字段错误：`STYLE_UNKNOWN_FIELD`（附 `error.didYouMean`）、`STYLE_INVALID_PATH`（父对象不存在/路径非法）；
   无效值：`PROJECT_INVALID_TYPE` / `PROJECT_INVALID_VALUE` / `PROJECT_INVALID_RANGE`（带 `path`/`errors`）；
   预设错误：`STYLE_UNKNOWN_PRESET`、`STYLE_PRESET_SCOPE`（如 `top-annotation` 用于普通说话人）、`STYLE_INVALID_TARGET`、
   `STYLE_PRESET_FILE_INVALID`、`STYLE_INVALID_PRESET_NAME`。
-  `style set/set-batch/reset/apply` 的 JSON 都带 `changed/dryRun/valid/errors/warnings/affectedRender`（apply 为 `valid/errors/warnings`）。
+  输出字段按命令：`style set` 有 `previousValue/value/changed/dryRun/valid/errors/warnings/affectedRender`；
+  `set-batch` 有 `changes/changed/dryRun/valid/errors/warnings/affectedRender`；`reset` 有
+  `previousValue/removed/changed/explicit/value/defaultValue/effectiveValue/valid/errors/warnings/affectedRender`
+  （**无 `dryRun`，也不支持 `--dry-run`**）；`preset apply` 有 `changed/valid/errors/warnings`（无 `dryRun/affectedRender`，
+  另有 `source/target/appliedPaths/appliedLayoutPaths`）；`preset save` 有 `overwritten/valid/errors/warnings`；
+  `preset export` 无 `valid/warnings`；`preset import` 有 `imported/valid/errors/warnings`。
 - **目录字段分布（131 项 + 7 Markdown）**：speaker 顶层 8、speaker.style 35、chatLayout 27、background 7、
   slides[] 48（image/text/audio-viz 共用）、fontPresets 6。`style list --json` 每项给 `affectsRender/scopeNotes/defaultNote`。
 - **无效果/限作用域字段会 warning 但允许写**：
@@ -150,8 +159,9 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
     普通气泡间距用 `chatLayout.compactSpacing`，最大宽度用 `chatLayout.bubbleMaxWidthPercent`）；slide 跨类型字段
     （`audioViz*` 仅 audio-viz、`text*/font*` 仅 text、`image*/intrinsic*` 仅 image）；非 `ANNOTATION` id 的注释的
     `annotationFollowGlobalPadding` 无效。
-  - `PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`：`audioVizSmoothing` JSON 单位是**秒**（0–0.18，默认 0.04），
-    桌面 UI 显示毫秒（0–180ms）；写 40 之类整数会被范围校验拒绝并提示。
+  - `PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`（**仅 validate 输出**）：`audioVizSmoothing` JSON 单位是**秒**（0–0.18，默认 0.04），
+    桌面 UI 显示毫秒（0–180ms）；工程里已有 40 之类正整数时 `validate` 同时报范围 error + 该 warning；
+    `style set ... 40` 直接报 `PROJECT_INVALID_VALUE` 且不写文件（不附该 warning）。
   - **噪声取舍**：普通说话人 `style.margin` 的 no-op 提示只在 `style set` 返回，不在 `validate` 里告警（上游示例/QA 工程都带该字段）；
     `slides[].fit/position` 的 validate 告警只针对非 overlay 的 image/缺省类型，`style set` 对所有图层类型都会提示。
 - **注释气泡**：`speakers.ANNOTATION` 用于注释（`content[].speaker = "ANNOTATION"`；有普通说话人时自动存在隐式默认注释）。
@@ -182,9 +192,12 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
   `PROJECT_UI_ONLY_FIELD` warning。`ui.presets`/`ui.annotationPresets` 仅用于预设保存/导入/应用（desktop 保存会剥离），
   CLI 渲染只读 `speakers.*.style` 等已展开值。
 - **内置预设**：`default`、`default-light`、`dark-glass`（`--with-layout` 建议顶部渐隐 100px）、`neon`
-  （建议 pop 0.25s）、`minimal-mono`（建议紧凑模式/间距 8）、`top-annotation`（仅注释）。`apply` 写具体样式键值 +
-  `preset`/`lockPreset:true`（`--no-lock` 关）；`--with-layout` 才改 `chatLayout`。`save` 写 `ui.presets`/`ui.annotationPresets`；
-  `export` 输出 `{"speakers":{...},"annotations":{...}}`；`import` 兼容该格式、`ui.presets`/`ui.annotationPresets`、顶层
+  （建议 pop 0.25s）、`minimal-mono`（建议紧凑模式/间距 8）、`top-annotation`（仅注释）。`preset show <name>` 只解析
+  **内置预设**（不支持工程参数）；项目预设（`ui.presets`/`ui.annotationPresets`）用 `style preset list <project>` 查看、
+  `style preset apply` 应用（项目同名预设优先于内置）。`apply` 写具体样式键值（含 `bubbleShadow/textShadow/nameFontWeight/
+  nameFontFamily` 等默认键）+ `preset`/`lockPreset:true`（`--no-lock` 关）；`--with-layout` 才改 `chatLayout`。
+  `save` 写 `ui.presets`/`ui.annotationPresets`（同样合并全部默认键）；`export` 输出
+  `{"speakers":{...},"annotations":{...}}`；`import` 兼容该格式、`ui.presets`/`ui.annotationPresets`、顶层
   `annotations`、工程 `speakers`/扁平 map，重名加 ` (2)`。
 - **明确排除**：气泡长图 snapshot、ASS 样式自动映射/反向导出不在 `style` 命令范围（`assPath`/`subtitleFormat` 仍为元数据）。
 - **常见配方**：深色玻璃 `preset apply dark-glass --speaker A --with-layout`；顶部注释 `preset apply top-annotation --annotation`；
@@ -248,7 +261,7 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
 | 退出 1 `SUBS_NOT_FOUND` / `SUBS_EMPTY` / `SUBS_INVALID_FORMAT` | 字幕文件不可读 / 空或全部条目被丢弃 / 不是合法 ASS/SRT/LRC；检查内容或重新导出字幕 |
 | 退出 1 `CLI_CONTENT_EXISTS` | `import-subs` 目标已有非空 content；加 `--replace` 或换工程 |
 | 退出 1 `STYLE_UNKNOWN_FIELD` / `STYLE_INVALID_PATH` | `style` 路径拼错/父对象不存在；看 `error.didYouMean`，用 `style list --json` 查路径；不会凭空创建 speaker/slide/fontPreset |
-| 退出 1 `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` | 预设名不存在（看 didYouMean）或 scope 不匹配（`top-annotation` 只能用于注释）；`style preset list` 查看内置预设 |
+| 退出 1 `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` | 预设名不存在（看 didYouMean）或 scope 不匹配（`top-annotation` 只能用于注释）；`style preset list [<project>]` 查看内置/项目预设（`show` 仅内置） |
 | 退出 1 `STYLE_PRESET_FILE_INVALID` | 预设文件不是合法对象或没有可导入预设；检查格式 `{speakers, annotations}` / `ui.presets` |
 | 退出 1 `PROJECT_INVALID_*`（来自 `style set`） | 值不符合目录/schema 规则，文件未修改；看 `error.path`/`error.errors`，`style list --json` 查范围/枚举/颜色规则 |
 | warning `PROJECT_UNKNOWN_STYLE_FIELD` | 样式命名空间内字段拼错；按 message 的 didYouMean 修正（仍 valid，但该字段被忽略） |

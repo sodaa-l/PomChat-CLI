@@ -169,9 +169,12 @@ export const readProjectDocument = (projectFilePath: string): RawProjectDocument
   } catch (error: any) {
     throw new ProjectError(`Cannot read project file: ${absoluteProjectPath} (${error?.code || error?.message || 'read error'})`, 'PROJECT_NOT_FOUND');
   }
+  // JSON.parse rejects a leading UTF-8 BOM; tolerate BOM-prefixed project files on every
+  // read path (validate/info/style/still/render). style writes preserve the original BOM.
+  const text = raw.replace(/^\uFEFF/, '');
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(text);
   } catch (error: any) {
     throw new ProjectError(`Project file is not valid JSON: ${absoluteProjectPath} (${error?.message || 'parse error'})`, 'PROJECT_INVALID_JSON');
   }

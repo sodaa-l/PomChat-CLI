@@ -1289,7 +1289,7 @@ export const exportPresets = (options: ExportPresetsOptions) => {
       const isAnnotation = speaker.type === 'annotation';
       if (isAnnotation) {
         if (Object.prototype.hasOwnProperty.call(annotationsOut, builtin.name)) continue;
-        const style = builtin.annotationStyle || DEFAULT_ANNOTATION_STYLE;
+        const style = { ...DEFAULT_ANNOTATION_STYLE, ...(builtin.annotationStyle || {}) };
         annotationsOut[builtin.name] = {
           style: cloneJson(style),
           avatar: typeof speaker.avatar === 'string' ? speaker.avatar : '',
@@ -1297,7 +1297,7 @@ export const exportPresets = (options: ExportPresetsOptions) => {
         };
       } else {
         if (Object.prototype.hasOwnProperty.call(speakersOut, builtin.name)) continue;
-        const style = builtin.style || DEFAULT_BUBBLE_STYLE;
+        const style = { ...DEFAULT_BUBBLE_STYLE, ...(builtin.style || {}) };
         speakersOut[builtin.name] = {
           style: cloneJson(style),
           avatar: typeof speaker.avatar === 'string' ? speaker.avatar : '',
@@ -1336,7 +1336,7 @@ export const importPresets = (options: ImportPresetsOptions) => {
   }
   let parsedPreset: any;
   try {
-    parsedPreset = JSON.parse(rawPresetText);
+    parsedPreset = JSON.parse(rawPresetText.replace(/^\uFEFF/, ''));
   } catch (error: any) {
     throw new ProjectError(`Preset file is not valid JSON: ${presetPath} (${error?.message || 'parse error'})`, 'PROJECT_INVALID_JSON');
   }

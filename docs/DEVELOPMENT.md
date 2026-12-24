@@ -44,8 +44,8 @@ node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/demo.mp4
 node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/clip.mp4 --range 2-4
 
 npm run smoke               # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
-npm test                    # CLI 契约测试 35 + 样式测试 18：test-cli.mjs + test-style.mjs（先 build，约 50s）
-npm run test:style          # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、修复点，约 17s）
+npm test                    # CLI 契约测试 35 + 样式测试 21：test-cli.mjs + test-style.mjs（先 build，约 44s）
+npm run test:style          # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、BOM、修复点，约 23s）
 npm run qa                  # 独立 QA 验收脚本 scripts/qa-acceptance.mjs（约 46s；2026-12-24 修复后 41 PASS / 0 FAIL / 0 KNOWN）
 npm run smoke:parity        # 上游能力回归（字体/背景视频/GIF/多轨/Markdown 图片/alpha/单双段，约 50s）
 npm run smoke:style         # 样式真实渲染帧差证据（5 域 + 注释默认 + renderStartsAtZero + 短片，约 45s）
@@ -393,6 +393,14 @@ JSON 额外带 `requestedFrame`。
     - **字体 family**：`fontPresets.*.family` 缺失时 `normalizeFontPresets` 派生 `PomChat_Font_<id>`；validate 只在
       字体文件本地存在或为远程 URL 时给 `PROJECT_FONT_FAMILY_MISSING`（本地字体也缺失时只报 `PROJECT_MISSING_ASSET`，
       避免 QA 精确 warning 断言回归）。样式引用必须写 `"Family", sans-serif`（自动 CJK 回退）。
+    - **BOM 与预设默认（QA STYLE-QA-01/02 修复）**：`readProjectDocument`/`loadProject`/`style preset import`
+      在 `JSON.parse` 前剥离前导 UTF-8 BOM（`^\uFEFF`），覆盖 `validate`/`info`/`style`/`still`/`render`；`style` 写回
+      保留原 BOM 与格式。`DEFAULT_BUBBLE_STYLE`/`DEFAULT_ANNOTATION_STYLE` 与目录默认对齐，补齐
+      `nameFontFamily:'system-ui'`、`nameFontWeight:'700'`、`bubbleShadow:true`、`textShadow:true`；`preset save/export/apply`
+      展开包含这些默认键。内置预设 `show` 保持 QA 断言的 26（speaker）/31（annotation）键形状——`style-presets.ts` 的
+      `annotationStyle()` 会移除对注释无效的 `nameFontFamily/nameFontWeight` 两个键，但 `apply`/`export` 合并
+      `DEFAULT_ANNOTATION_STYLE` 后仍输出完整默认集合。目录 `paddingLeft/Right` 的 `default` 恒为 48，仅
+      `effective` 在未显式设置且 `paddingX` 存在时回退到 `paddingX`（`STYLE_REFERENCE`/`scopeNotes` 已注明）。
     - **无效果/限作用域字段与噪声控制**：`style.scale`、`speaker.theme`、未知预设的 `preset/lockPreset`、单独
       `showMeta:false`、image 图层 `slides[].fit/position` 给 `PROJECT_STYLE_FIELD_NO_EFFECT`；普通说话人的
       `margin/maxWidth/animationStyle/annotation*` 给 `PROJECT_STYLE_FIELD_LIMITED_SCOPE`（`margin` 仅在 `style set`
@@ -540,8 +548,15 @@ JSON 额外带 `requestedFrame`。
   `81b51bbb6bc3966b5c3ff4d61ecca0fa`（显式蓝底 `5e459bc2…` 不同）；`renderStartsAtZero` false
   `01769165465d48cdaf60670955890432` vs true `7de1bc4739213fe7e0c1567cb90ae76a`；neon 预设 apply 后 160x90/5fps/
   0.6s CPU 短片成功（h264，3027 字节，约 2.9s）。
-- 文档：`README.md`（命令表/选项/契约/脚本）、`docs/AGENT_GUIDE.md`（新增样式章节与错误表）、`docs/DEVELOPMENT.md`、
-  `docs/decisions/10-style-control.md`、`docs/STYLE_REFERENCE.md`（`npm run docs:style` 可重生成）。
+- 文档：`README.md`（命令表/选项/契约/脚本/目录结构）、`docs/AGENT_GUIDE.md`（样式章节、输出字段说明、错误表、BOM/
+  隐式 ANNOTATION/预设 show 说明）、`docs/DEVELOPMENT.md`、`docs/decisions/10-style-control.md`、`docs/STYLE_REFERENCE.md`
+  （`npm run docs:style` 可重生成；含 paddingLeft default/effective 与 BOM 读时剥离/写回保留说明）。
+- **独立 QA 收尾（2026-12-24，STYLE-QA-01/02）**：修复 BOM 工程解析（`validate`/`info`/`style`/`still`/`render` 可读，
+  `style set` 写回保留 BOM/CRLF/缩进/末尾换行）与预设默认缺失（`DEFAULT_*` 补 `bubbleShadow/textShadow/nameFontWeight/
+  nameFontFamily`，save/export/apply 完整展开）；同步 README 目录结构、AGENT_GUIDE 输出字段/smoothing/预设 show、决策 10
+  拼写与归类、STYLE_REFERENCE 重新生成。`npm test` **56/56 通过**（35+21，约 44s）；`node scripts/qa-acceptance.mjs`
+  **41 PASS / 0 FAIL / 0 KNOWN**；`npm run smoke` 通过；`node scripts/qa-style-acceptance.mjs` **47 PASS / 0 FAIL /
+  0 KNOWN**（两项 known 标记不再复现，QA 随后移除标记）；`npm run typecheck && npm run build` 通过。
 
 ## 8. 决策索引
 

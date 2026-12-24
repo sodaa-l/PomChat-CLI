@@ -275,8 +275,8 @@ const SPEAKER_STYLE_FIELDS: StyleField[] = [
   }),
   field('style', 'nameFontFamily', {
     type: 'string', default: 'system-ui',
-    defaultNote: '未显式设置时跟随 style.fontFamily（默认 system-ui）',
-    description: '说话人名字字体（CSS font-family）；未设置时回退 style.fontFamily，再回退 system-ui。',
+    defaultNote: '目录/归一化默认 system-ui；渲染器在字段完全缺失时回退 style.fontFamily 再回退 system-ui',
+    description: '说话人名字字体（CSS font-family）；loadProject 归一化默认写入 system-ui，原始渲染在字段缺失时回退 style.fontFamily 再回退 system-ui。',
     affectsRender: true, scopeNotes: '仅普通说话人名字行生效',
   }),
   field('style', 'nameFontWeight', {
@@ -384,16 +384,20 @@ const LAYOUT_FIELDS: StyleField[] = [
   }),
   field('layout', 'paddingX', {
     type: 'number', ...num(0), default: l('paddingX', 48),
-    description: '旧版左右内边距别名（px）；仅当 paddingLeft/paddingRight 未显式设置时作为回退。',
+    description: '旧版左右内边距别名（px）；仅当 paddingLeft/paddingRight 未显式设置时作为回退（paddingLeft/Right 的 effective 会回退到该值）。',
     affectsRender: true, scopeNotes: '旧版别名：paddingLeft/paddingRight 显式存在时不生效',
   }),
   field('layout', 'paddingLeft', {
     type: 'number', ...num(0), default: l('paddingLeft', 48),
-    description: '聊天内容区左内边距（px，乘画布缩放）。', affectsRender: true, scopeNotes: null,
+    description: '聊天内容区左内边距（px，乘画布缩放）。',
+    affectsRender: true,
+    scopeNotes: 'default 恒为目录默认 48；未显式设置且 paddingX 存在时 effective 回退到 paddingX（default 仍为 48）',
   }),
   field('layout', 'paddingRight', {
     type: 'number', ...num(0), default: l('paddingRight', 48),
-    description: '聊天内容区右内边距（px，乘画布缩放）。', affectsRender: true, scopeNotes: null,
+    description: '聊天内容区右内边距（px，乘画布缩放）。',
+    affectsRender: true,
+    scopeNotes: 'default 恒为目录默认 48；未显式设置且 paddingX 存在时 effective 回退到 paddingX（default 仍为 48）',
   }),
   field('layout', 'bubbleScale', {
     type: 'number', ...num(undefined, undefined, 0), default: l('bubbleScale', 1.5),

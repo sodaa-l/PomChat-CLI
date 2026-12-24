@@ -21,7 +21,7 @@
   - `slide` 48：`BackgroundSlideItem` 全部字段（image/text/audio-viz 共用）
   - `font` 6：`id/name/family/filePath/weight/style`
 - 每项包含：`domain/key/path` 模板、`type`、`enum`/`min`/`max`/`exclusiveMin`/`minItems`/`maxItems`、完整 `default`（无固定默认时为 `null` + `defaultNote`）、中文 `description`（含单位）、`affectsRender`、`scopeNotes`、`deprecated`。
-- 补齐原审计 24 处缺失/不完整默认（以源码为准）：`bubbleShadow/textShadow=true`、`annotationBorderRadius=28`、`maxWidth=720`、`nameFontFamily='system-ui'`（未设时跟随 `style.fontFamily`）、`nameFontWeight='700'`、`animationsStyle='rise'`（仅注释）、`audioVizBars=48` 且为整数、`audioVizGain=5`、`audioVizSmoothing=0.04`（秒）、`fontPreset.weight='normal'`、`background.renderStartsAtZero=false` 等；`slides[].fit/position` 明确标注渲染器不读取；`style.scale` 标为 `deprecated` + `affectsRender:false`；`audioVizSmoothing` 在 description 明确 JSON 秒 vs 桌面 UI 毫秒。
+- 补齐原审计 24 处缺失/不完整默认（以源码为准）：`bubbleShadow/textShadow=true`、`annotationBorderRadius=28`、`maxWidth=720`、`nameFontFamily='system-ui'`（渲染器在字段完全缺失时回退 `style.fontFamily`，目录/归一化默认 system-ui）、`nameFontWeight='700'`、`animationStyle='rise'`（仅注释）、`audioVizBars=48` 且为整数、`audioVizGain=5`、`audioVizSmoothing=0.04`（秒）、`fontPreset.weight='normal'`、`background.renderStartsAtZero=false` 等；`slides[].fit/position` 明确标注渲染器不读取；`style.scale` 标为 `deprecated` + `affectsRender:false`；`audioVizSmoothing` 在 description 明确 JSON 秒 vs 桌面 UI 毫秒。`DEFAULT_BUBBLE_STYLE`/`DEFAULT_ANNOTATION_STYLE` 已与目录对齐（含 `nameFontFamily/nameFontWeight/bubbleShadow/textShadow`），内置预设仍保持 QA 断言的 26/31 个键形状。
 - 同时导出：
   - `ANNOTATION_DEFAULTS`：`speaker`（name/side/type/showAvatar）+ `style`（`DEFAULT_ANNOTATION_STYLE`）+ `layout`（`DEFAULT_CHAT_LAYOUT`）。
   - `MARKDOWN_SYNTAX` 7 条：`**bold**`、`*italic*`、`~~strike~~`、`<color=VALUE>`、`<size=VALUE>`（纯数字按 `/30*当前字号` 缩放，支持 em/rem/%）、`<font=FAMILY>`、`![alt](src)`；`MARKDOWN_NOTES` 说明 ASS 内联覆盖标签 `{...}`（`\b \i \u \s \r \fn \fs \c/\1c \alpha/\1a`、`\N`）与本地图片校验规则。
@@ -37,7 +37,7 @@
 ### 1. `style list [<project>] [--domain <name>|all] [--speaker <id>] [--slide <index>] [--json]`
 
 - 无工程：返回目录，按 domain 分组（`speaker/style/layout/background/slide/font/markdown`），每项含目录元数据；`--domain markdown` 返回 7 条语法表；`notes` 列出 UI-only、背景默认差异等。
-- 传工程：增加 `items[]`，按实际 `speakers.<id>`、`background.slides[i]`、`fontPresets.<id>` 展开；每项 `{path,templatePath,domain,key,type,explicit,value,default,effective,source,affectsRender,scopeNotes}`；`source` 为 `explicit|default`，`value` 为显式值或 `null`，`default/effective` 为合并默认后的值（注释说话人使用 `ANNOTATION_DEFAULTS.style`；`paddingLeft/Right` 生效值按 `paddingX` 回退；slide 动态默认按 index/画布计算；字体 `family` 缺失时 effective 为派生值）。
+- 传工程：增加 `items[]`，按实际 `speakers.<id>`、`background.slides[i]`、`fontPresets.<id>` 展开；每项 `{path,templatePath,domain,key,type,explicit,value,default,effective,source,affectsRender,scopeNotes}`；`source` 为 `explicit|default`，`value` 为显式值或 `null`，`default/effective` 为合并默认后的值（注释说话人使用 `ANNOTATION_DEFAULTS.style`；`paddingLeft/Right` 的 `default` 恒为目录默认 48，仅在未显式设置且 `paddingX` 存在时 `effective` 回退到 `paddingX`；slide 动态默认按 index/画布计算；字体 `family` 缺失时 effective 为派生值）。
 - 过滤：`--domain` 限制目录与 items；`--speaker <id>` / `--slide <index>` 需传工程，分别限制到该说话人/图层（不存在报 `STYLE_UNKNOWN_FIELD`/`STYLE_INVALID_PATH`）；非法 domain/非负整数 slide 为 `CLI_USAGE`（退出 2）。
 - 顶层 `fieldCount:131`、`markdownCount:7`、`catalogVersion`；在 speaker/style/all 域返回 `annotationDefaults`。
 
@@ -52,9 +52,9 @@
 - 值解析：`string/enum/color` 允许裸值（`#ff0000`、`dark`、`"Segoe UI", sans-serif`，也支持单引号包裹）；`number/integer/boolean/colorArray` 必须 JSON 字面量（`1.25`、`true`、`["#111111","#222222"]`）；负数可直接作为位置参数（CLI 预处理避免被 parseArgs 当短选项）。
 - 只允许修改已存在父对象：speaker/slide/fontPreset 必须存在（不凭空创建）；允许为已有 speaker 创建 `style` 对象、为工程创建 `chatLayout`/`background` 对象。
 - 写前校验：把修改应用到副本后运行与 `validate` 相同的规则；只要产生新 error 就退出 1、不写文件（错误码 `PROJECT_INVALID_TYPE/VALUE/RANGE`，`error.path`/`error.errors` 定位）。
-- 原子写：写同目录临时文件后 `replaceExportOutput` 原子替换；保留其他字段、未知字段、缩进（2/4/tab）、CRLF/LF、末尾换行与 BOM；`changed:false` 不重写。
+- 原子写：写同目录临时文件后 `replaceExportOutput` 原子替换；保留其他字段、未知字段、缩进（2/4/tab）、CRLF/LF、末尾换行与 BOM（**读取工程/预设文件时剥离前导 UTF-8 BOM 再 `JSON.parse`，写回时保留原 BOM 与其余格式**；`validate`/`info`/`style`/`still`/`render` 均走剥离 BOM 的读取路径）；`changed:false` 不重写。
 - 输出：`{ok,command:"style",action:"set",project,path,previousValue,value,changed,dryRun,valid,errors,warnings,affectedRender}`。
-- 无效果/限作用域字段允许写但带 warning：`PROJECT_STYLE_FIELD_NO_EFFECT`（`style.scale`、`speaker.theme`、未解析预设的 `preset/lockPreset`、`showMeta:false` 被遮蔽、slide `fit/position`）、`PROJECT_STYLE_FIELD_LIMITED_SCOPE`（普通说话人的注释字段含 `margin/maxWidth/animationStyle/annotation*`；slide 跨类型字段；非 `ANNOTATION` id 的 `annotationFollowGlobalPadding`）、`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`。
+- 无效果/限作用域字段允许写但带 warning：`PROJECT_STYLE_FIELD_NO_EFFECT`（`style.scale`、`speaker.theme`、未解析预设的 `preset/lockPreset`、`showMeta:false` 被遮蔽、slide `fit/position`）、`PROJECT_STYLE_FIELD_LIMITED_SCOPE`（普通说话人的注释字段含 `margin/maxWidth/animationStyle/annotation*`；slide 跨类型字段；非 `ANNOTATION` id 的 `annotationFollowGlobalPadding`）。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 是 **validate 专属 warning**：工程已有整数 > 0（如 40）时 `validate` 同时报范围 error + 该 warning；`style set ... 40` 会直接返回 `PROJECT_INVALID_VALUE` 且不写文件（不附该 warning）。
 - `--dry-run`：校验并返回 `changed/value/...`，不写文件。
 
 ### 4. `style set-batch <project> --json-patch '<json>' [--dry-run] [--json]`
@@ -88,16 +88,16 @@ style preset import <project> <file.json> [--json]
   - `neon`（both，深紫/粉紫/青色霓虹 + 名字描边/阴影；layout `{animationStyle:"pop",animationDuration:0.25}`）
   - `minimal-mono`（both，白底黑字/等宽/细边框/无阴影；layout `{compactMode:true,compactSpacing:8}`）
   - `top-annotation`（annotation only，顶部注释/maxWidth 840/细白边；layout `{}`）
-- `list`/`show` 返回完整预设数据；`show` 未知名退出 1 `STYLE_UNKNOWN_PRESET` + didYouMean。
+- `list` 返回完整预设数据（不带工程时 6 个内置；带 `<project>` 时追加 `ui.presets`/`ui.annotationPresets` 中的项目预设，`source:"project"`）；`show <name>` 仅解析内置预设（无工程参数，传 `<project>` 为用法错误退出 2），未知名退出 1 `STYLE_UNKNOWN_PRESET` + didYouMean；项目预设用 `list <project>` 查看、用 `apply` 应用。
 - `apply`：
   - 目标 `--speaker <id>` 必须存在；目标若 `type==="annotation"` 按注释样式处理；`--annotation` 目标 `speakers.ANNOTATION`，不存在时按 `ANNOTATION_DEFAULTS.speaker` 创建（`type:"annotation"`、`showAvatar:false`），并确保现有 `ANNOTATION` 的 type 为 annotation；两者必须且只能给一个。
   - 解析顺序：项目 `ui.presets`/`ui.annotationPresets` 中同名预设（`source:"project"`）优先，否则内置（`source:"builtin"`）。
   - scope 不匹配（如 `top-annotation` 用于普通 speaker）→ 退出 1 `STYLE_PRESET_SCOPE`，文件不变。
-  - 写入**展开后的具体键值**：`speaker.style = {...contextDefaults, ...existingStyle, ...presetStyle}`（内置预设为完整默认+覆盖值），`preset=name`、`lockPreset=true`（`--no-lock` 为 false）；不依赖 `ui.presets`，不创建 `ui`（除非目标工程已有）。项目预设的 `avatar/side`（存在时）一并写入。
+  - 写入**展开后的具体键值**：`speaker.style = {...contextDefaults, ...existingStyle, ...presetStyle}`（`contextDefaults` 为与目录对齐的 `DEFAULT_BUBBLE_STYLE`/`DEFAULT_ANNOTATION_STYLE`，包含 `bubbleShadow/textShadow=true`、`nameFontWeight='700'`、`nameFontFamily='system-ui'` 等默认键），`preset=name`、`lockPreset=true`（`--no-lock` 为 false）；不依赖 `ui.presets`，不创建 `ui`（除非目标工程已有）。项目预设的 `avatar/side`（存在时）一并写入。
   - `--with-layout` 时把预设建议 `layout` 覆盖到 `chatLayout`，否则不动布局；输出 `appliedPaths`/`appliedLayoutPaths`。
   - 写前校验与 set 相同（新 error 拒绝写）；输出 `changed/valid/errors/warnings`。
-- `save`：把目标说话人当前样式（合并上下文默认并克隆）写入 `ui.presets`（普通）或 `ui.annotationPresets`（注释；`ANNOTATION` 不存在时用注释默认样式）为 `{style, avatar, side}`；同名覆盖并返回 `overwritten:true`；`--annotation` 不会创建 speaker 本身。
-- `export`：输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`；来源 = 工程 `ui.presets`/`ui.annotationPresets` + 被说话人 `preset` 引用的内置预设（展开为 `{style, avatar, side}`），保证 `apply → export → import` 往返。
+- `save`：把目标说话人当前样式（合并与目录对齐的上下文默认并克隆，因此包含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily` 等全部默认键）写入 `ui.presets`（普通）或 `ui.annotationPresets`（注释；`ANNOTATION` 不存在时用注释默认样式）为 `{style, avatar, side}`；同名覆盖并返回 `overwritten:true`；`--annotation` 不会创建 speaker 本身。
+- `export`：输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`；来源 = 工程 `ui.presets`/`ui.annotationPresets` + 被说话人 `preset` 引用的内置预设（内置样式与上下文默认合并后展开为完整的 `{style, avatar, side}`），保证 `apply → export → import` 往返。
 - `import`：兼容桌面导出文件、带 `ui.presets`/`ui.annotationPresets` 的 `.pomchat`/JSON、顶层 `annotations`、工程 `speakers`（`ANNOTATION`/`type:"annotation"` 归入注释预设）、无结构字段的扁平预设 map；payload 归一化与桌面 `normalizeImportedPresetValue` 一致（有 `style` 键取 `style/avatar/side`；否则整个对象作为 style，`avatar:""/side:"left"`）；重名自动追加 ` (2)`；非对象/空文件报 `STYLE_PRESET_FILE_INVALID`，读不到 `PROJECT_NOT_FOUND`，JSON 非法 `PROJECT_INVALID_JSON`；写前校验新 error 拒绝写；导入成功写 `ui.presets`/`ui.annotationPresets` 并返回 `imported:{speakers:[],annotations:[]}`。
 - 明确不做：气泡长图 snapshot（`ui.bubbleSnapshot*` 仅桌面长图导出）、ASS 样式自动映射/反向导出（`assPath/subtitleFormat` 仍为元数据），后续另立决策。
 
@@ -115,8 +115,10 @@ style preset import <project> <file.json> [--json]
 
 ## D. 测试与渲染证据
 
-- `scripts/test-style.mjs`（18 项 node:test，接入 `npm test`；`npm run test:style` 可单跑）：
+- `scripts/test-style.mjs`（21 项 node:test，接入 `npm test`；`npm run test:style` 可单跑）：
   - 目录 131 字段 + 7 Markdown；字段默认/中文说明/affectsRender/deprecated；
+  - `DEFAULT_BUBBLE_STYLE`/`DEFAULT_ANNOTATION_STYLE`/`DEFAULT_CHAT_LAYOUT` 与目录默认对齐（含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily`）；预设 save/export/apply 展开包含全部默认键；
+  - BOM 工程 validate/info/style/list/get/loadProject 可读，`style set` 写回保留前导 BOM/CRLF/缩进/末尾换行；BOM 预设文件可 import；
   - 目录↔schema 一致性（除明确列出的容器 `speaker.style`/`background.slides` 等；24 props/11 defs/`additionalProperties` 保持）；
   - 目录↔validate 覆盖：对 131 字段逐一注入非法值，断言精确路径错误全覆盖；
   - `style list` 目录/工程/过滤；`get`/`--effective`/didYouMean；`set` 值解析/格式与未知字段保留/dry-run/错误不写/no-op warning；`set-batch` 原子回滚/嵌套 patch/usage；`reset`；预设 list/show/apply/no-lock/with-layout/annotation/scope/save/export/import 桌面格式/去重/顶层 `.pomchat`/扁平格式；loadProject 三项修复；validate 新 warning 与示例/夹具 0 噪声；UI 预设校验；CLI 单 JSON 信封/退出码/负数位置参数/help。
@@ -128,6 +130,6 @@ style preset import <project> <file.json> [--json]
 
 ## E. 验收标准（后续回归）
 
-1. `npm run typecheck && npm run build && npm test`（35+18）、`npm run smoke`、`npm run smoke:style`、`node scripts/qa-acceptance.mjs`（41 PASS/0 FAIL/0 KNOWN）全通过。
+1. `npm run typecheck && npm run build && npm test`（35+21）、`npm run smoke`、`npm run smoke:style`、`node scripts/qa-acceptance.mjs`（41 PASS/0 FAIL/0 KNOWN）、`node scripts/qa-style-acceptance.mjs`（独立 QA 样式验收；当前 47 PASS/0 FAIL/0 KNOWN）全通过。
 2. 修改 `style-catalog.ts` 字段/默认/范围后，必须同步生成 `docs/STYLE_REFERENCE.md`（`npm run docs:style`），并保证目录↔schema↔validate 测试通过。
 3. 任何 `affectsRender:true` 字段经 `style set` 后应能被渲染读取；无效果/限作用域字段必须保留 `affectsRender:false` 或 `scopeNotes` 并给对应 warning。

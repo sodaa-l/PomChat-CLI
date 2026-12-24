@@ -316,7 +316,9 @@ export const loadProject = (projectFilePath: string, options: LoadProjectOptions
   }
   let parsed: any;
   try {
-    parsed = JSON.parse(raw);
+    // Tolerate a leading UTF-8 BOM on project files (validate/info/style already strip it;
+    // still/render go through loadProject).
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
   } catch (error: any) {
     throw new ProjectError(`Project file is not valid JSON: ${absoluteProjectPath} (${error?.message || 'parse error'})`, 'PROJECT_INVALID_JSON');
   }

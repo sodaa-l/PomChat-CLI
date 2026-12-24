@@ -26,12 +26,20 @@ const bubbleStyle = (overrides: Record<string, unknown> = {}): Record<string, un
   ...overrides,
 });
 
-const annotationStyle = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  ...DEFAULT_ANNOTATION_STYLE,
-  bubbleShadow: true,
-  textShadow: true,
-  ...overrides,
-});
+const annotationStyle = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
+  const base: Record<string, unknown> = {
+    ...DEFAULT_ANNOTATION_STYLE,
+    bubbleShadow: true,
+    textShadow: true,
+    ...overrides,
+  };
+  // Annotation bubbles do not render the speaker-name row; keep the built-in annotation
+  // preset payload at the 31 annotation-relevant keys (QA verifies this shape) while
+  // DEFAULT_ANNOTATION_STYLE itself stays aligned with the full catalog default set.
+  delete base.nameFontFamily;
+  delete base.nameFontWeight;
+  return base;
+};
 
 export const BUILTIN_PRESETS: readonly BuiltinPreset[] = [
   {

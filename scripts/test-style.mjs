@@ -29,6 +29,7 @@ await build({
       "export { STYLE_FIELDS, STYLE_FIELDS_BY_DOMAIN, MARKDOWN_SYNTAX, ANNOTATION_DEFAULTS, deriveFontPresetFamily } from './src/schema/style-catalog.ts';",
       "export { BUILTIN_PRESETS } from './src/schema/style-presets.ts';",
       "export { buildProjectSchema } from './src/schema/project-schema.ts';",
+      "export { DEFAULT_BUBBLE_STYLE, DEFAULT_ANNOTATION_STYLE, DEFAULT_CHAT_LAYOUT } from './src/schema/constants.ts';",
     ].join('\n'),
     resolveDir: root,
     loader: 'ts',
@@ -50,6 +51,9 @@ const {
   ANNOTATION_DEFAULTS,
   deriveFontPresetFamily,
   buildProjectSchema,
+  DEFAULT_BUBBLE_STYLE,
+  DEFAULT_ANNOTATION_STYLE,
+  DEFAULT_CHAT_LAYOUT,
 } = core;
 
 let caseCounter = 0;
@@ -193,6 +197,46 @@ test('style catalog covers 131 fields (8/35/27/7/48/6) + 7 markdown syntax entri
   assert.equal(byKey('font', 'style').default, 'normal');
   assert.equal(byKey('speaker', 'theme').affectsRender, false);
   assert.equal(byKey('layout', 'showMeta').affectsRender, false);
+});
+
+test('DEFAULT_BUBBLE_STYLE / DEFAULT_ANNOTATION_STYLE align with catalog defaults (incl. bubbleShadow/textShadow/nameFontWeight/nameFontFamily)', () => {
+  const catalogStyleDefaults = Object.fromEntries(STYLE_FIELDS_BY_DOMAIN.style.map((entry) => [entry.key, entry.default]));
+  const catalogLayoutDefaults = Object.fromEntries(STYLE_FIELDS_BY_DOMAIN.layout.map((entry) => [entry.key, entry.default]));
+  const annotationOverrides = {
+    bgColor: '#111827',
+    fontSize: 24,
+    paddingX: 24,
+    maxWidth: 720,
+    annotationBorderRadius: 28,
+    annotationPosition: 'bottom',
+    annotationAlign: 'center',
+    annotationTextAlign: 'center',
+    annotationMarginX: 0,
+    annotationFollowGlobalPadding: true,
+  };
+  for (const [key, value] of Object.entries(DEFAULT_BUBBLE_STYLE)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(catalogStyleDefaults, key), `DEFAULT_BUBBLE_STYLE.${key} must exist in catalog`);
+    assert.deepEqual(value, catalogStyleDefaults[key], `DEFAULT_BUBBLE_STYLE.${key} must equal catalog default ${JSON.stringify(catalogStyleDefaults[key])}`);
+  }
+  for (const [key, value] of Object.entries(DEFAULT_ANNOTATION_STYLE)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(catalogStyleDefaults, key), `DEFAULT_ANNOTATION_STYLE.${key} must exist in catalog`);
+    const expected = annotationOverrides[key] ?? catalogStyleDefaults[key];
+    assert.deepEqual(value, expected, `DEFAULT_ANNOTATION_STYLE.${key} must equal ${JSON.stringify(expected)}`);
+  }
+  for (const [key, value] of Object.entries(DEFAULT_CHAT_LAYOUT)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(catalogLayoutDefaults, key), `DEFAULT_CHAT_LAYOUT.${key} must exist in catalog`);
+    assert.deepEqual(value, catalogLayoutDefaults[key], `DEFAULT_CHAT_LAYOUT.${key} must equal catalog default ${JSON.stringify(catalogLayoutDefaults[key])}`);
+  }
+  const expectedFour = { bubbleShadow: true, textShadow: true, nameFontWeight: '700', nameFontFamily: 'system-ui' };
+  for (const key of ['bubbleShadow', 'textShadow', 'nameFontWeight', 'nameFontFamily']) {
+    assert.deepEqual(DEFAULT_BUBBLE_STYLE[key], expectedFour[key], `DEFAULT_BUBBLE_STYLE.${key}`);
+    assert.deepEqual(DEFAULT_ANNOTATION_STYLE[key], expectedFour[key], `DEFAULT_ANNOTATION_STYLE.${key}`);
+    assert.deepEqual(catalogStyleDefaults[key], expectedFour[key], `catalog style.${key}`);
+  }
+  assert.ok(Object.keys(DEFAULT_BUBBLE_STYLE).includes('nameFontFamily'));
+  assert.ok(Object.keys(DEFAULT_BUBBLE_STYLE).includes('nameFontWeight'));
+  assert.ok(Object.keys(DEFAULT_ANNOTATION_STYLE).includes('bubbleShadow'));
+  assert.ok(Object.keys(DEFAULT_ANNOTATION_STYLE).includes('textShadow'));
 });
 
 test('catalog field sets match JSON Schema properties (only documented non-style keys excluded) and schema keeps 24 props / 11 defs', () => {
@@ -399,6 +443,53 @@ test('style list <project> expands speakers/slides/fontPresets with explicit/val
   assert.equal(filterWithoutProject.error.code, 'CLI_USAGE');
   const badSlide = runJson(['style', 'list', file, '--slide', 'x', '--json'], { expectStatus: 2 });
   assert.equal(badSlide.error.code, 'CLI_USAGE');
+});
+
+test('UTF-8 BOM-prefixed projects are readable by validate/info/style/loadProject and style set preserves BOM + format', () => {
+  const doc = minimalDoc();
+  const body = JSON.stringify(doc, null, 2).replace(/\n/g, '\r\n');
+  const file = path.join(tmpRoot, 'bom-project.pomchat');
+  fs.writeFileSync(file, `\uFEFF${body}\r\n`, 'utf8');
+  assert.equal(fs.readFileSync(file, 'utf8').charCodeAt(0), 0xfeff);
+
+  const validate = runJson(['validate', file, '--json']);
+  assert.equal(validate.ok, true);
+  assert.equal(validate.valid, true);
+  assert.deepEqual(validate.errors, []);
+  const info = runJson(['info', file, '--json']);
+  assert.equal(info.ok, true);
+  assert.equal(info.valid, true);
+  assert.equal(info.fps, 10);
+  const listed = runJson(['style', 'list', file, '--domain', 'style', '--speaker', 'A', '--json']);
+  assert.equal(listed.ok, true);
+  assert.equal(listed.items.length, 35);
+  const got = runJson(['style', 'get', file, 'speakers.A.style.bgColor', '--json']);
+  assert.equal(got.ok, true);
+  assert.equal(got.explicit, true);
+  assert.equal(got.value, '#2563eb');
+  const loaded = loadProject(file);
+  assert.equal(loaded.config.speakers.A.style.bgColor, '#2563eb');
+
+  const set = runJson(['style', 'set', file, 'speakers.A.style.bgColor', '#0a0b0c', '--json']);
+  assert.equal(set.ok, true);
+  assert.equal(set.value, '#0a0b0c');
+  assert.equal(set.changed, true);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.equal(text.charCodeAt(0), 0xfeff, 'BOM must be preserved');
+  assert.ok(text.includes('\r\n'), 'CRLF preserved');
+  assert.ok(text.endsWith('\r\n'), 'trailing newline preserved');
+  assert.ok(text.includes('\r\n  "projectTitle"'), '2-space indentation preserved');
+  const parsed = JSON.parse(text.slice(1));
+  assert.equal(parsed.speakers.A.style.bgColor, '#0a0b0c');
+  assert.deepEqual(parsed.metaNote, { preserveMe: true }, 'unknown fields preserved');
+  assert.equal(runJson(['validate', file, '--json']).valid, true);
+
+  // The read strip also applies to preset files (style preset import).
+  const bomPresetFile = path.join(tmpRoot, 'bom-presets.json');
+  fs.writeFileSync(bomPresetFile, `\uFEFF${JSON.stringify({ speakers: { bomPreset: { style: { bgColor: '#123456' } } } }, null, 2)}\n`, 'utf8');
+  const imported = runJson(['style', 'preset', 'import', file, bomPresetFile, '--json']);
+  assert.equal(imported.ok, true);
+  assert.deepEqual(imported.imported.speakers, ['bomPreset']);
 });
 
 test('style get returns explicit/default/effective/source and --effective; unknown paths give STYLE_UNKNOWN_FIELD + didYouMean', () => {
@@ -821,6 +912,14 @@ test('style preset list/show expose built-in presets with descriptions, scope, c
   assert.equal(show.preset.style.bgColor, '#0f172a');
   assert.equal(show.preset.annotationStyle.bgColor, '#0b1220');
   assert.equal(show.preset.layout.topFadeEnabled, true);
+  // Keep the built-in preset payload shape stable (QA pins 26 speaker / 31 annotation keys).
+  assert.equal(Object.keys(show.preset.style).length, 26);
+  assert.equal(Object.keys(show.preset.annotationStyle).length, 31);
+  assert.equal(show.preset.style.bubbleShadow, true);
+  assert.equal(show.preset.style.textShadow, true);
+  assert.equal(show.preset.style.nameFontWeight, '700');
+  assert.equal(show.preset.style.nameFontFamily, 'system-ui');
+  assert.equal(runJson(['style', 'preset', 'show', 'dark-glass', 'extra', '--json'], { expectStatus: 2 }).error.code, 'CLI_USAGE');
   const unknown = runJson(['style', 'preset', 'show', 'dark-glss', '--json'], { expectStatus: 1 });
   assert.equal(unknown.error.code, 'STYLE_UNKNOWN_PRESET');
   assert.equal(unknown.error.didYouMean, 'dark-glass');
@@ -888,6 +987,100 @@ test('style preset apply writes concrete style values, preset/lockPreset, suppor
   const unknownPreset = runJson(['style', 'preset', 'apply', file, 'dark-glss', '--speaker', 'A', '--json'], { expectStatus: 1 });
   assert.equal(unknownPreset.error.code, 'STYLE_UNKNOWN_PRESET');
   assert.equal(unknownPreset.error.didYouMean, 'dark-glass');
+});
+
+test('preset save/export/apply include all catalog defaults (bubbleShadow/textShadow/nameFontWeight/nameFontFamily) for speaker and annotation', () => {
+  const catalogStyleDefaults = Object.fromEntries(STYLE_FIELDS_BY_DOMAIN.style.map((entry) => [entry.key, entry.default]));
+  const required = ['bubbleShadow', 'textShadow', 'nameFontWeight', 'nameFontFamily'];
+  const doc = minimalDoc();
+  for (const key of required) delete doc.speakers.A.style[key];
+  delete doc.speakers.ANNOTATION.style.nameFontFamily;
+  delete doc.speakers.ANNOTATION.style.nameFontWeight;
+  delete doc.speakers.ANNOTATION.style.bubbleShadow;
+  delete doc.speakers.ANNOTATION.style.textShadow;
+  const file = writeProject('preset-defaults', doc);
+
+  const savedSpeaker = runJson(['style', 'preset', 'save', file, 'guard', '--speaker', 'A', '--json']);
+  assert.equal(savedSpeaker.ok, true);
+  assert.equal(savedSpeaker.overwritten, false);
+  const savedAnnotation = runJson(['style', 'preset', 'save', file, 'note-guard', '--annotation', '--json']);
+  assert.equal(savedAnnotation.ok, true);
+  const afterSave = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const speakerStyle = afterSave.ui.presets.guard.style;
+  const annotationStyle = afterSave.ui.annotationPresets['note-guard'].style;
+  for (const key of Object.keys(DEFAULT_BUBBLE_STYLE)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(speakerStyle, key), `saved speaker preset must contain default key ${key}`);
+  }
+  for (const key of Object.keys(DEFAULT_ANNOTATION_STYLE)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(annotationStyle, key), `saved annotation preset must contain default key ${key}`);
+  }
+  for (const key of required) {
+    assert.deepEqual(speakerStyle[key], catalogStyleDefaults[key], `saved speaker preset ${key}`);
+    assert.deepEqual(annotationStyle[key], catalogStyleDefaults[key], `saved annotation preset ${key}`);
+  }
+  // Existing explicit values are preserved; defaults fill the rest.
+  assert.equal(speakerStyle.bgColor, '#2563eb');
+  assert.equal(annotationStyle.textColor, '#ffffff');
+  assert.equal(runJson(['validate', file, '--json']).valid, true);
+
+  const exportPath = path.join(tmpRoot, 'preset-defaults-export.json');
+  const exported = runJson(['style', 'preset', 'export', file, '-o', exportPath, '--json']);
+  assert.equal(exported.ok, true);
+  const exportData = JSON.parse(fs.readFileSync(exportPath, 'utf8'));
+  for (const key of Object.keys(DEFAULT_BUBBLE_STYLE)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(exportData.speakers.guard.style, key), `exported speaker preset must contain ${key}`);
+  }
+  for (const key of required) {
+    assert.deepEqual(exportData.speakers.guard.style[key], catalogStyleDefaults[key], `exported speaker preset ${key}`);
+    assert.deepEqual(exportData.annotations['note-guard'].style[key], catalogStyleDefaults[key], `exported annotation preset ${key}`);
+  }
+
+  // Import + apply a project preset: resulting speaker style and annotation style include the four defaults.
+  const cleanDoc = {
+    projectTitle: 'Preset Defaults Clean',
+    fps: 10,
+    dimensions: { width: 200, height: 120 },
+    exportRange: { start: 0, end: 2 },
+    audioPath: '',
+    background: { image: '', slides: [] },
+    speakers: {
+      A: { name: 'A', side: 'left', type: 'speaker', style: { bgColor: '#2563eb', textColor: '#ffffff' } },
+      B: { name: 'B', side: 'right', type: 'speaker', style: { bgColor: '#f8fafc', textColor: '#0f172a' } },
+      ANNOTATION: { name: 'Note', side: 'center', type: 'annotation', style: { textColor: '#ffffff' } },
+    },
+    content: [],
+  };
+  const clean = writeProject('preset-defaults-clean', cleanDoc);
+  const imported = runJson(['style', 'preset', 'import', clean, exportPath, '--json']);
+  assert.equal(imported.ok, true);
+  const applySpeaker = runJson(['style', 'preset', 'apply', clean, 'guard', '--speaker', 'B', '--json']);
+  assert.equal(applySpeaker.ok, true);
+  assert.equal(applySpeaker.source, 'project');
+  assert.equal(applySpeaker.valid, true);
+  const applyAnnotation = runJson(['style', 'preset', 'apply', clean, 'note-guard', '--annotation', '--json']);
+  assert.equal(applyAnnotation.ok, true);
+  assert.equal(applyAnnotation.valid, true);
+  const appliedDoc = JSON.parse(fs.readFileSync(clean, 'utf8'));
+  for (const key of required) {
+    assert.deepEqual(appliedDoc.speakers.B.style[key], catalogStyleDefaults[key], `applied speaker preset ${key}`);
+    assert.deepEqual(appliedDoc.speakers.ANNOTATION.style[key], catalogStyleDefaults[key], `applied annotation preset ${key}`);
+  }
+  const cleanValidation = runJson(['validate', clean, '--json']);
+  assert.equal(cleanValidation.valid, true);
+  assert.deepEqual(cleanValidation.warnings, []);
+
+  // Built-in apply also merges the complete context defaults.
+  const builtinFile = writeProject('preset-defaults-builtin', cleanDoc);
+  runJson(['style', 'preset', 'apply', builtinFile, 'default', '--speaker', 'B', '--json']);
+  runJson(['style', 'preset', 'apply', builtinFile, 'top-annotation', '--annotation', '--json']);
+  const builtinDoc = JSON.parse(fs.readFileSync(builtinFile, 'utf8'));
+  for (const key of required) {
+    assert.deepEqual(builtinDoc.speakers.B.style[key], catalogStyleDefaults[key], `builtin-applied speaker ${key}`);
+    assert.deepEqual(builtinDoc.speakers.ANNOTATION.style[key], catalogStyleDefaults[key], `builtin-applied annotation ${key}`);
+  }
+  const builtinValidation = runJson(['validate', builtinFile, '--json']);
+  assert.equal(builtinValidation.valid, true);
+  assert.deepEqual(builtinValidation.warnings, []);
 });
 
 test('style preset save/export/import round-trips desktop format and supports desktop preset source formats', () => {

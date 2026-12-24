@@ -42,10 +42,10 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 
 - 路径语法：点号 + 可选 `[i]`，如 `speakers.A.style.bgColor`、`background.slides[0].audioVizBars`、`fontPresets.jetbrains.family`。
 - 值解析：字符串字段（`string`/`enum`/`color`）允许裸值（`#ff0000`、`dark`、`"Segoe UI", sans-serif`）；数字/布尔/数组使用 JSON 字面量（如 `1.25`、`true`、`["#111111","#222222"]`）。负数可直接写（如 `-30`）。
-- `style set` / `set-batch` 只允许修改已存在的父对象：不会凭空创建 speaker、slide 或 fontPreset；会保留未知字段、缩进/换行/末尾换行/BOM；写前用与 `validate` 相同的规则校验，任一字段失败则整批不写。
+- `style set` / `set-batch` 只允许修改已存在的父对象：不会凭空创建 speaker、slide 或 fontPreset；会保留未知字段、缩进/换行/末尾换行/BOM（读取工程/预设时先剥离前导 UTF-8 BOM 再解析，写回时保留原 BOM；`validate`/`info`/`style`/`still`/`render` 均可读 BOM 工程）；写前用与 `validate` 相同的规则校验，任一字段失败则整批不写。
 - 退出码：0 成功；1 路径/字段校验/文件错误；2 用法错误（`CLI_USAGE`）；`--json` 始终输出单个 JSON 对象。未知路径错误为 `STYLE_UNKNOWN_FIELD`（`error.didYouMean` 给出建议），父对象不存在/路径非法为 `STYLE_INVALID_PATH`，无效值为 `PROJECT_INVALID_TYPE` / `PROJECT_INVALID_VALUE` / `PROJECT_INVALID_RANGE`。
 - `validate` 对已知样式命名空间中的未知键给 warning `PROJECT_UNKNOWN_STYLE_FIELD`（带 didYouMean），不会升级为 error（仍保持 `additionalProperties: true`）；顶层未知字段不告警。
-- 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE`、`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。
+- 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 仅在 `validate` 对工程中已有的正整数（疑似毫秒）值发出（同时报范围 error）；`style set ... 40` 直接返回 `PROJECT_INVALID_VALUE` 且不写文件。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。`style list/get/set` 只展开工程中实际存在的 speakers：隐式 `ANNOTATION` 需先 `style preset apply ... --annotation` 或写入 speaker 后才能按路径查看/修改。
 - 字体预设引用：`@font-face` family 名必须与样式引用一致，写作 `"<family>", sans-serif`（`withCjkFontFallback` 会自动追加中文回退）；`family` 缺失时会自动派生 `PomChat_Font_<id>` 并由 validate 给 `PROJECT_FONT_FAMILY_MISSING` warning（本地字体文件也缺失时只报 `PROJECT_MISSING_ASSET`）。
 - 桌面 `.pomchat` 保存时会剥离 `ui`（含 `ui.presets`/`ui.annotationPresets`/`ui.fontPresets`）；CLI 渲染只读取 `speakers.*.style` 等已展开的值。`ui.presets` / `ui.annotationPresets` 仅用于预设导入/保存/应用，`ui.themeColor` 等 UI-only 字段不影响视频渲染（validate 给 `PROJECT_UI_ONLY_FIELD` warning）。
 - **明确排除范围**：气泡长图（桌面 `ui.bubbleSnapshot*` 长图导出）与 ASS 样式导入映射/反向导出不在本 CLI 样式命令范围内（`assPath`/`subtitleFormat` 仍只是元数据）；后续另行设计。
@@ -80,6 +80,10 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
       "fontFamily": "system-ui",
       "fontSize": 24,
       "fontWeight": "normal",
+      "nameFontFamily": "system-ui",
+      "nameFontWeight": "700",
+      "bubbleShadow": true,
+      "textShadow": true,
       "trackIndex": 1,
       "trackPaddingLeft": 5,
       "trackPaddingRight": 5,
@@ -110,7 +114,8 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 
 - `style preset apply <project> <name> (--speaker <id> | --annotation)` 会把预设样式与上下文默认值合并后的**具体键值**写入 `speakers.<id>.style`，并写 `preset: "<name>"`、`lockPreset: true`（`--no-lock` 可关闭）；`--annotation` 会创建/更新 `speakers.ANNOTATION`。
 - `--with-layout` 才会把预设建议的 `chatLayout` 键值合并进工程；不传则布局不变。
-- `style preset save <project> <name> (--speaker <id> | --annotation)` 写入 `ui.presets` / `ui.annotationPresets`；`export` 输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`（还包含被说话人引用 `preset` 的内置预设）；`import` 兼容该导出格式、`ui.presets`/`ui.annotationPresets`、顶层 `annotations`、以及工程 `speakers`/扁平预设 map，重名自动追加 ` (2)`。
+- `style preset list [<project>]` 不带工程列 6 个内置预设；带 `<project>` 时追加工程 `ui.presets`/`ui.annotationPresets` 中的项目预设（`source:"project"`）。**`style preset show <name>` 只解析内置预设**（无工程参数，传 `<project>` 视为用法错误退出 2）；查看项目预设请用 `style preset list <project>`，应用用 `style preset apply`（项目同名预设优先于内置）。
+- `style preset save <project> <name> (--speaker <id> | --annotation)` 写入 `ui.presets` / `ui.annotationPresets`（样式与目录对齐，含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily` 等默认键）；`export` 输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`（还包含被说话人引用 `preset` 的内置预设，合并上下文默认后展开）；`import` 兼容该导出格式、`ui.presets`/`ui.annotationPresets`、顶层 `annotations`、以及工程 `speakers`/扁平预设 map，重名自动追加 ` (2)`。
 - `top-annotation` 的 scope 为 `annotation`，不能应用到普通说话人（`STYLE_PRESET_SCOPE`，退出 1，文件不变）。
 
 ## 气泡内联样式（Markdown 语法）
@@ -168,7 +173,7 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 | `speakers.<id>.style.fontFamily` | `string` | `"system-ui"` | 是 | — | 气泡正文 CSS font-family；字体预设写成 "Family", sans-serif 形式（见 fontPresets.<id>.family），运行时会自动追加 CJK 回退字体。 |
 | `speakers.<id>.style.fontSize` | `number`；> 0 | `30` | 是 | — | 气泡正文字号（px，乘 bubbleScale）；普通默认 30，注释默认 24；桌面输入下限 8。 |
 | `speakers.<id>.style.fontWeight` | `string` | `"normal"` | 是 | — | 气泡正文字重（CSS 值：normal/bold/bolder/lighter/100..900 等字符串）。 |
-| `speakers.<id>.style.nameFontFamily` | `string` | `"system-ui"`（未显式设置时跟随 style.fontFamily（默认 system-ui）） | 是 | 仅普通说话人名字行生效 | 说话人名字字体（CSS font-family）；未设置时回退 style.fontFamily，再回退 system-ui。 |
+| `speakers.<id>.style.nameFontFamily` | `string` | `"system-ui"`（目录/归一化默认 system-ui；渲染器在字段完全缺失时回退 style.fontFamily 再回退 system-ui） | 是 | 仅普通说话人名字行生效 | 说话人名字字体（CSS font-family）；loadProject 归一化默认写入 system-ui，原始渲染在字段缺失时回退 style.fontFamily 再回退 system-ui。 |
 | `speakers.<id>.style.nameFontWeight` | `string` | `"700"`（渲染器未设置时回退 700；桌面下拉默认显示 700） | 是 | 仅普通说话人名字行生效 | 说话人名字字重；未设置时渲染回退 700。 |
 | `speakers.<id>.style.scale` | `number`；> 0 | （无默认；字段未被渲染器读取（no-op）） | 否 | no-op：整个渲染链路不读取，建议不要使用；**deprecated** | 保留字段：上游类型存在但桌面 UI 与渲染器均未读取，设置无效果。 |
 | `speakers.<id>.style.maxWidth` | `number`；> 0 | `720`（仅注释气泡默认 720；普通气泡忽略） | 是 | 仅注释气泡生效；普通说话人设置无效果（用 chatLayout.bubbleMaxWidthPercent） | 仅注释气泡的最大宽度（px，乘 bubbleScale），默认 720。普通气泡最大宽度请用 chatLayout.bubbleMaxWidthPercent。 |
@@ -192,9 +197,9 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 | `chatLayout.topFadeEnabled` | `boolean` | `false` | 是 | — | 气泡顶部渐隐遮罩开关（mask-image 线性透明→不透明）。 |
 | `chatLayout.topFadeHeight` | `number`；≥ 0 | `120` | 是 | 需 topFadeEnabled=true | 顶部渐隐高度（px，乘画布缩放；渲染器下限 20px）。 |
 | `chatLayout.paddingBottom` | `number`；≥ 0 | `40` | 是 | — | 聊天内容区底部内边距（px，乘画布缩放）。 |
-| `chatLayout.paddingX` | `number`；≥ 0 | `48` | 是 | 旧版别名：paddingLeft/paddingRight 显式存在时不生效 | 旧版左右内边距别名（px）；仅当 paddingLeft/paddingRight 未显式设置时作为回退。 |
-| `chatLayout.paddingLeft` | `number`；≥ 0 | `48` | 是 | — | 聊天内容区左内边距（px，乘画布缩放）。 |
-| `chatLayout.paddingRight` | `number`；≥ 0 | `48` | 是 | — | 聊天内容区右内边距（px，乘画布缩放）。 |
+| `chatLayout.paddingX` | `number`；≥ 0 | `48` | 是 | 旧版别名：paddingLeft/paddingRight 显式存在时不生效 | 旧版左右内边距别名（px）；仅当 paddingLeft/paddingRight 未显式设置时作为回退（paddingLeft/Right 的 effective 会回退到该值）。 |
+| `chatLayout.paddingLeft` | `number`；≥ 0 | `48` | 是 | default 恒为目录默认 48；未显式设置且 paddingX 存在时 effective 回退到 paddingX（default 仍为 48） | 聊天内容区左内边距（px，乘画布缩放）。 |
+| `chatLayout.paddingRight` | `number`；≥ 0 | `48` | 是 | default 恒为目录默认 48；未显式设置且 paddingX 存在时 effective 回退到 paddingX（default 仍为 48） | 聊天内容区右内边距（px，乘画布缩放）。 |
 | `chatLayout.bubbleScale` | `number`；> 0 | `1.5` | 是 | — | 全局气泡缩放系数（同时缩放气泡、头像、字号、间距与阴影）；桌面滑块 0.5-5，默认 1.5。 |
 | `chatLayout.bubbleMaxWidthPercent` | `number`；≥ 15；≤ 95 | `70` | 是 | independentTracksEnabled=true 时忽略（改用轨道宽度） | 气泡最大宽度百分比（相对聊天内容宽度，15-95，默认 70）。 |
 | `chatLayout.bubbleLineHeight` | `number`；> 0 | `1.35` | 是 | — | 气泡正文行高（CSS line-height 倍数，默认 1.35；桌面滑块 0.8-2.5）。 |

@@ -42,7 +42,7 @@ npm link
 | `style set <project> <path> <value>` | 安全逐项设置（写前校验、原子替换、保留格式/未知字段） | 否 | `--dry-run` `--json` |
 | `style set-batch <project>` | 原子批量设置多字段（路径映射或嵌套 patch） | 否 | `--json-patch` `--dry-run` `--json` |
 | `style reset <project> <path>` | 删除显式值回落默认 | 否 | `--json` |
-| `style preset list|show <name>|apply` | 发现/查看/应用内置或项目预设（写展开后的具体样式值） | 否 | `--speaker` `--annotation` `--no-lock` `--with-layout` `--json` |
+| `style preset list|show <name>|apply` | `list` 列内置（传工程追加 `ui.presets`/`ui.annotationPresets` 项目预设），`show` 仅查看内置，`apply` 应用内置或项目预设（写展开后的具体样式值） | 否 | `--speaker` `--annotation` `--no-lock` `--with-layout` `--json` |
 | `style preset save|export|import` | 预设保存到 `ui.presets` / 与桌面 `{speakers,annotations}` 格式互转 | 否 | `-o <file>` `--speaker` `--annotation` `--json` |
 | `doctor` | 环境体检（版本、ffmpeg/ffprobe、浏览器） | 仅 `--ensure-browser` 可能下载浏览器 | `--ensure-browser` `--json` |
 | `render <project> -o <out>` | 渲染视频（MP4 / MOV alpha / WebM alpha） | 是（首次自动下载浏览器） | `--range` `--quality` `--hardware` `--concurrency` `--json` |
@@ -248,11 +248,17 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   `exportRange`、`valid`、`errors`、`warnings`、`summary`、`nextSteps`。
 - **`style ...`**：样式目录/查询/原子修改/重置/预设命令，契约见决策 10 与 `STYLE_REFERENCE.md`。目录 131 字段
   （speaker 8、speaker.style 35、chatLayout 27、background 7、slides 48、fontPresets 6）+ 7 条 Markdown 内联语法。
-  `style set/set-batch` 写前按 validate 规则校验，失败不写；原子替换并保留格式/未知字段/BOM；支持字符串裸值与
+  `style set/set-batch` 写前按 validate 规则校验，失败不写；原子替换并保留格式/未知字段/BOM（**读取工程/预设时剥离
+  前导 UTF-8 BOM 再解析，写回保留原 BOM**；`validate`/`info`/`still`/`render` 同样可读 BOM 工程）；支持字符串裸值与
   非字符串 JSON 字面量、负数位置参数；未知字段给 `STYLE_UNKNOWN_FIELD` + `didYouMean`，父对象不存在给
-  `STYLE_INVALID_PATH`（不凭空创建 speaker/slide/fontPreset）。无效果/限作用域字段写入时返回 warning 但允许写。
+  `STYLE_INVALID_PATH`（不凭空创建 speaker/slide/fontPreset）。无效果/限作用域字段写入时返回 warning 但允许写；
+  `PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 仅由 `validate` 对已有正整数（疑似毫秒）工程值发出，`style set ... 40`
+  直接报 `PROJECT_INVALID_VALUE` 且不写。
   内置预设 6 套：`default` / `default-light` / `dark-glass` / `neon` / `minimal-mono` / `top-annotation`；
-  `apply` 写展开后的具体样式键值 + `preset`/`lockPreset`（`--no-lock` 关闭），`--with-layout` 才应用建议布局；
+  `preset list` 不带工程列内置、带 `<project>` 追加项目 `ui.presets`/`ui.annotationPresets`（`source:"project"`），
+  `preset show <name>` **仅解析内置预设**（无工程参数；项目预设定阅用 `list <project>`，应用用 `apply`）；
+  `apply` 写展开后的具体样式键值（含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily` 等默认键）+ `preset`/`lockPreset`
+  （`--no-lock` 关闭），`--with-layout` 才应用建议布局；
   `save/export/import` 兼容桌面 `{speakers,annotations}` 与 `ui.presets`/`ui.annotationPresets` 格式（重名加 ` (2)`）。
   **不包含**：气泡长图 snapshot（`ui.bubbleSnapshot*`）、ASS 样式自动映射/反向导出。
 - **`validate <project>`**：纯静态（不启动浏览器、不 bundle、不渲染、不联网、不下载头像）。校验必填字段/
@@ -319,7 +325,7 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
 验证脚本（耗时为本机 Windows x64 / Node 24.22.1 参考值，随 CPU 与缓存变化；多数脚本含真实渲染）：
 
 ```bash
-npm test              # CLI 契约测试（scripts/test-cli.mjs 35 项 + scripts/test-style.mjs 18 项；含真渲染；先 npm run build）
+npm test              # CLI 契约测试（scripts/test-cli.mjs 35 项 + scripts/test-style.mjs 21 项；含真渲染；先 npm run build）
 npm run test:style    # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、修复点）
 npm run smoke         # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
 npm run smoke:style   # 样式帧差证据：5 域 style set + still md5、注释默认、renderStartsAtZero、短 render（约 45s）
@@ -329,7 +335,7 @@ npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约
 npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 build）
 ```
 
-> 现有实测记录（2026-12-24）：`npm test` 35+18 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
+> 现有实测记录（2026-12-24）：`npm test` 35+21 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
 > `npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过；`npm run smoke:style` 约 45s，11 张
 > still 帧 + 1 个短 MP4（5 个域帧 md5 均变化、注释默认一致、renderStartsAtZero 帧不同）。`render` 耗时引用
 > 实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
@@ -368,12 +374,16 @@ npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 buil
 ```
 bin/pomchat.mjs         CLI 启动器（检查 dist/cli.js 后 import）
 src/cli/                参数解析、命令分发、进度/摘要/JSON 输出、SIGINT/SIGTERM → AbortSignal 接线
+                        + errors.ts（共享 CliUsageError）、style-commands.ts（style 子命令路由/选项校验/可读输出）
                         + subtitles.ts（ASS/SRT/LRC 零依赖解析器）、subtitle-commands.ts（import-subs/from-subs）
 src/core/               Node 侧导出管线：
                         project / export / parallel / worker / media-prep / media-server /
                         static-frames / audio-viz / remote-assets / binaries / paths / doctor
                         + 静态命令：validate / info / init
+                        + style.ts（样式 list/get/set/set-batch/reset、预设 list/show/apply/save/export/import、原子写）
 src/schema/             工程 JSON Schema 与共享枚举/范围/默认值（constants / project-schema）
+                        + style-catalog.ts（样式唯一元数据源：131 字段 + 7 Markdown + 注释默认）
+                        + style-presets.ts（6 套内置样式预设）
 src/remotion/           上游 Remotion 组合（原样移植）
 src/components/chat/    上游气泡组件 SharedChatBubbles.tsx
 src/fontPresets.ts      上游字体预设工具
@@ -381,6 +391,7 @@ src/utils/              头像占位符
 examples/demo/          合成样例工程与素材
 examples/parity/        上游能力回归样例（字体/背景视频/GIF/多轨/Markdown 图片）
 fixtures/               测试用工程与资源（valid / invalid / render / assets / subs 字幕样例）
-scripts/                build / smoke / make-example / test-cli / qa-acceptance / smoke-parity / smoke-cancel
-docs/                   DEVELOPMENT.md、AGENT_GUIDE.md 与 decisions/NN-*.md
+scripts/                build / smoke / make-example / test-cli / test-style / qa-acceptance / smoke-parity / smoke-cancel /
+                        smoke-style / generate-style-reference（docs:style）
+docs/                   DEVELOPMENT.md、AGENT_GUIDE.md、STYLE_REFERENCE.md 与 decisions/NN-*.md（含 10-style-control.md）
 ```

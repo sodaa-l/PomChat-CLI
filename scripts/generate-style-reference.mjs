@@ -88,10 +88,10 @@ lines.push('## 通用约定');
 lines.push('');
 lines.push('- 路径语法：点号 + 可选 `[i]`，如 `speakers.A.style.bgColor`、`background.slides[0].audioVizBars`、`fontPresets.jetbrains.family`。');
 lines.push('- 值解析：字符串字段（`string`/`enum`/`color`）允许裸值（`#ff0000`、`dark`、`"Segoe UI", sans-serif`）；数字/布尔/数组使用 JSON 字面量（如 `1.25`、`true`、`[\"#111111\",\"#222222\"]`）。负数可直接写（如 `-30`）。');
-lines.push('- `style set` / `set-batch` 只允许修改已存在的父对象：不会凭空创建 speaker、slide 或 fontPreset；会保留未知字段、缩进/换行/末尾换行/BOM；写前用与 `validate` 相同的规则校验，任一字段失败则整批不写。');
+lines.push('- `style set` / `set-batch` 只允许修改已存在的父对象：不会凭空创建 speaker、slide 或 fontPreset；会保留未知字段、缩进/换行/末尾换行/BOM（读取工程/预设时先剥离前导 UTF-8 BOM 再解析，写回时保留原 BOM；`validate`/`info`/`style`/`still`/`render` 均可读 BOM 工程）；写前用与 `validate` 相同的规则校验，任一字段失败则整批不写。');
 lines.push('- 退出码：0 成功；1 路径/字段校验/文件错误；2 用法错误（`CLI_USAGE`）；`--json` 始终输出单个 JSON 对象。未知路径错误为 `STYLE_UNKNOWN_FIELD`（`error.didYouMean` 给出建议），父对象不存在/路径非法为 `STYLE_INVALID_PATH`，无效值为 `PROJECT_INVALID_TYPE` / `PROJECT_INVALID_VALUE` / `PROJECT_INVALID_RANGE`。');
 lines.push('- `validate` 对已知样式命名空间中的未知键给 warning `PROJECT_UNKNOWN_STYLE_FIELD`（带 didYouMean），不会升级为 error（仍保持 `additionalProperties: true`）；顶层未知字段不告警。');
-lines.push('- 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE`、`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。');
+lines.push('- 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 仅在 `validate` 对工程中已有的正整数（疑似毫秒）值发出（同时报范围 error）；`style set ... 40` 直接返回 `PROJECT_INVALID_VALUE` 且不写文件。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。`style list/get/set` 只展开工程中实际存在的 speakers：隐式 `ANNOTATION` 需先 `style preset apply ... --annotation` 或写入 speaker 后才能按路径查看/修改。');
 lines.push('- 字体预设引用：`@font-face` family 名必须与样式引用一致，写作 `"<family>", sans-serif`（`withCjkFontFallback` 会自动追加中文回退）；`family` 缺失时会自动派生 `PomChat_Font_<id>` 并由 validate 给 `PROJECT_FONT_FAMILY_MISSING` warning（本地字体文件也缺失时只报 `PROJECT_MISSING_ASSET`）。');
 lines.push('- 桌面 `.pomchat` 保存时会剥离 `ui`（含 `ui.presets`/`ui.annotationPresets`/`ui.fontPresets`）；CLI 渲染只读取 `speakers.*.style` 等已展开的值。`ui.presets` / `ui.annotationPresets` 仅用于预设导入/保存/应用，`ui.themeColor` 等 UI-only 字段不影响视频渲染（validate 给 `PROJECT_UI_ONLY_FIELD` warning）。');
 lines.push('- **明确排除范围**：气泡长图（桌面 `ui.bubbleSnapshot*` 长图导出）与 ASS 样式导入映射/反向导出不在本 CLI 样式命令范围内（`assPath`/`subtitleFormat` 仍只是元数据）；后续另行设计。');
@@ -128,7 +128,8 @@ for (const preset of presetList.presets) {
 lines.push('');
 lines.push('- `style preset apply <project> <name> (--speaker <id> | --annotation)` 会把预设样式与上下文默认值合并后的**具体键值**写入 `speakers.<id>.style`，并写 `preset: "<name>"`、`lockPreset: true`（`--no-lock` 可关闭）；`--annotation` 会创建/更新 `speakers.ANNOTATION`。');
 lines.push('- `--with-layout` 才会把预设建议的 `chatLayout` 键值合并进工程；不传则布局不变。');
-lines.push('- `style preset save <project> <name> (--speaker <id> | --annotation)` 写入 `ui.presets` / `ui.annotationPresets`；`export` 输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`（还包含被说话人引用 `preset` 的内置预设）；`import` 兼容该导出格式、`ui.presets`/`ui.annotationPresets`、顶层 `annotations`、以及工程 `speakers`/扁平预设 map，重名自动追加 ` (2)`。');
+lines.push('- `style preset list [<project>]` 不带工程列 6 个内置预设；带 `<project>` 时追加工程 `ui.presets`/`ui.annotationPresets` 中的项目预设（`source:"project"`）。**`style preset show <name>` 只解析内置预设**（无工程参数，传 `<project>` 视为用法错误退出 2）；查看项目预设请用 `style preset list <project>`，应用用 `style preset apply`（项目同名预设优先于内置）。');
+lines.push('- `style preset save <project> <name> (--speaker <id> | --annotation)` 写入 `ui.presets` / `ui.annotationPresets`（样式与目录对齐，含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily` 等默认键）；`export` 输出桌面格式 `{ "speakers": {...}, "annotations": {...} }`（还包含被说话人引用 `preset` 的内置预设，合并上下文默认后展开）；`import` 兼容该导出格式、`ui.presets`/`ui.annotationPresets`、顶层 `annotations`、以及工程 `speakers`/扁平预设 map，重名自动追加 ` (2)`。');
 lines.push('- `top-annotation` 的 scope 为 `annotation`，不能应用到普通说话人（`STYLE_PRESET_SCOPE`，退出 1，文件不变）。');
 lines.push('');
 
