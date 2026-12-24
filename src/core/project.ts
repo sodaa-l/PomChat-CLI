@@ -23,6 +23,12 @@ import {
   AUDIO_VIZ_MIN_COLORS,
 } from '../remotion/audioVizLayout';
 import type { BackgroundSlideItem, PodchatExportInput, SpeakerConfig } from '../remotion/types';
+import {
+  DEFAULT_ANNOTATION_STYLE,
+  DEFAULT_BUBBLE_STYLE,
+  DEFAULT_CHAT_LAYOUT,
+} from '../schema/constants';
+import { deriveFontPresetFamily } from '../schema/style-catalog';
 
 export type ExportFormat = 'mp4' | 'mov-alpha' | 'webm-alpha';
 export type ExportQuality = 'fast' | 'balance' | 'high';
@@ -63,81 +69,14 @@ export class ProjectError extends Error {
   }
 }
 
-// Defaults copied from upstream src/App.tsx (DEFAULT_BUBBLE_STYLE / DEFAULT_CHAT_LAYOUT).
-const DEFAULT_BUBBLE_STYLE = {
-  bgColor: '#2563eb',
-  textColor: '#ffffff',
-  nameColor: '#ffffff',
-  nameStrokeWidth: 0,
-  nameStrokeColor: '#000000',
-  borderRadius: 28,
-  opacity: 0.9,
-  borderWidth: 0,
-  avatarBorderColor: '#ffffff',
-  avatarBorderWidth: 4,
-  borderColor: '#ffffff',
-  borderOpacity: 1,
-  margin: 14,
-  paddingX: 20,
-  paddingY: 12,
-  shadowSize: 1,
-  fontFamily: 'system-ui',
-  fontSize: 30,
-  fontWeight: 'normal',
-  trackIndex: 1,
-  trackPaddingLeft: 5,
-  trackPaddingRight: 5,
-};
-
-const DEFAULT_CHAT_LAYOUT = {
-  paddingTop: 0,
-  paddingBottom: 40,
-  paddingX: 48,
-  paddingLeft: 48,
-  paddingRight: 48,
-  bubbleScale: 1.5,
-  bubbleMaxWidthPercent: 70,
-  bubbleLineHeight: 1.35,
-  avatarSize: 80,
-  speakerNameSize: 22,
-  timestampFontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  timestampSize: 16,
-  timestampColor: '#FFFFFFA6',
-  animationStyle: 'rise',
-  animationDuration: 0.2,
-  maxVisibleBubbles: 15,
-  showAvatar: true,
-  showSpeakerName: true,
-  showTimestamp: true,
-  interruptionEnabled: false,
-  showMeta: true,
-  compactMode: false,
-  compactSpacing: 14,
-  independentTracksEnabled: false,
-  trackCount: 1,
-};
-
+// Defaults mirror upstream src/App.tsx (DEFAULT_BUBBLE_STYLE / DEFAULT_ANNOTATION_STYLE / DEFAULT_CHAT_LAYOUT)
+// and come from src/schema/constants.ts so schema/catalog/loadProject stay in sync.
 const DEFAULT_ANNOTATION_SPEAKER = {
   name: 'Annotation',
   avatar: '',
   side: 'center',
   type: 'annotation',
-  style: {
-    ...DEFAULT_BUBBLE_STYLE,
-    bgColor: '#111827',
-    textColor: '#ffffff',
-    borderRadius: 28,
-    annotationBorderRadius: 28,
-    paddingX: 24,
-    paddingY: 12,
-    maxWidth: 720,
-    fontSize: 24,
-    annotationPosition: 'bottom',
-    annotationAlign: 'center',
-    annotationTextAlign: 'center',
-    annotationMarginX: 0,
-    annotationFollowGlobalPadding: true,
-  },
+  style: { ...DEFAULT_ANNOTATION_STYLE },
 };
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -344,7 +283,9 @@ const normalizeFontPresets = (parsed: any, projectDir: string, warnings: string[
       ...preset,
       id: typeof preset?.id === 'string' ? preset.id : key,
       name: typeof preset?.name === 'string' ? preset.name : key,
-      family: typeof preset?.family === 'string' ? preset.family : '',
+      // Upstream desktop derives PomChat_Font_<id> when a preset's family is missing
+      // (createFontPresetFamilyName); validate also warns PROJECT_FONT_FAMILY_MISSING.
+      family: typeof preset?.family === 'string' && preset.family.trim() ? preset.family : deriveFontPresetFamily(key),
       filePath,
     }];
   }));
@@ -444,12 +385,13 @@ export const loadProject = (projectFilePath: string, options: LoadProjectOptions
       if (avatar && !isRemoteValue(avatar)) {
         checkLocalFile(avatar, `speaker "${speakerId}" avatar`, warnings);
       }
+      const isAnnotation = speaker?.type === 'annotation';
       return [speakerId, {
         ...speaker,
         showAvatar: speaker?.showAvatar !== false,
         avatar,
         style: {
-          ...DEFAULT_BUBBLE_STYLE,
+          ...(isAnnotation ? DEFAULT_ANNOTATION_STYLE : DEFAULT_BUBBLE_STYLE),
           ...(speaker?.style || {}),
         },
       }];
@@ -485,6 +427,7 @@ export const loadProject = (projectFilePath: string, options: LoadProjectOptions
       fit: parsed.background?.fit === 'contain' || parsed.background?.fit === 'fill' ? parsed.background.fit : 'cover',
       position: typeof parsed.background?.position === 'string' ? parsed.background.position : 'center',
       duration: isFiniteNumber(parsed.background?.duration) ? parsed.background.duration : undefined,
+      renderStartsAtZero: parsed.background?.renderStartsAtZero === true,
       slides,
     },
     chatLayout: {

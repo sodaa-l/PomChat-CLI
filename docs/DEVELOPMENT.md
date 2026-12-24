@@ -12,8 +12,10 @@ biliup**。上游源码来源与 commit 见 [`NOTICE.md`](../NOTICE.md)，许可
 当前为第一 + 第二阶段：第一阶段 `doctor` / `still` / `render` 三条命令已在本机真实跑通；第二阶段新增面向
 agent 的 `init` / `validate` / `info` / `schema` 与 `still --frame`（决策 07），并行分段、透明导出、取消 API
 （决策 08，CLI 已接线 SIGINT/SIGTERM 取消），以及字幕导入 `import-subs` / `from-subs`（ASS/SRT/LRC 零依赖
-解析 → `content[]`/完整工程，决策 09）。仍不包含：导出日志文件、桌面端资源导入/迁移、`still --transparent`、
-ASS/SRT/LRC 样式与特效保留，以及 macOS/Linux 实机验证（见决策 06 的后续更新注记与第 6 节）。
+解析 → `content[]`/完整工程，决策 09），以及样式目录与 `style` 命令面（131 字段 + 7 条 Markdown 语法；
+list/get/set/set-batch/reset、内置/项目预设 list/show/apply/save/export/import，决策 10）。仍不包含：导出日志
+文件、桌面端资源导入/迁移、`still --transparent`、ASS/SRT/LRC 样式与特效保留、气泡长图 snapshot、ASS 样式
+自动映射/反向导出，以及 macOS/Linux 实机验证（见决策 06 的后续更新注记与第 6 节）。
 
 ## 2. 常用命令
 
@@ -28,6 +30,13 @@ node bin/pomchat.mjs import-subs my-video/project.pomchat fixtures/subs/multi.as
 node bin/pomchat.mjs validate examples/demo/demo.pomchat [--json]
 node bin/pomchat.mjs info examples/demo/demo.pomchat [--json]
 node bin/pomchat.mjs schema [--json] [--out pomchat.schema.json]
+node bin/pomchat.mjs style list [<project>] [--domain speaker|style|layout|background|slide|font|markdown|all] [--json]
+node bin/pomchat.mjs style get <project> speakers.A.style.bgColor [--effective] [--json]
+node bin/pomchat.mjs style set <project> speakers.A.style.bgColor "#e11d48" [--dry-run] [--json]
+node bin/pomchat.mjs style set-batch <project> --json-patch '{"chatLayout":{"bubbleScale":1.25}}' [--json]
+node bin/pomchat.mjs style reset <project> speakers.A.style.bgColor [--json]
+node bin/pomchat.mjs style preset list|show <name>|apply <project> <name> --speaker A [--with-layout] [--json]
+node bin/pomchat.mjs style preset save|export|import ...
 node bin/pomchat.mjs doctor [--json] [--ensure-browser]
 node bin/pomchat.mjs still  examples/demo/demo.pomchat -o .tmp/still.png --time 4.8
 node bin/pomchat.mjs still  examples/demo/demo.pomchat -o .tmp/frame.png --frame 144
@@ -35,10 +44,13 @@ node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/demo.mp4
 node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/clip.mp4 --range 2-4
 
 npm run smoke               # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
-npm test                    # CLI 契约测试 35 项：validate/info/schema/init/import-subs/from-subs/still --frame/退出码/SIGINT 取消（先 build，约 34s）
+npm test                    # CLI 契约测试 35 + 样式测试 18：test-cli.mjs + test-style.mjs（先 build，约 50s）
+npm run test:style          # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、修复点，约 17s）
 npm run qa                  # 独立 QA 验收脚本 scripts/qa-acceptance.mjs（约 46s；2026-12-24 修复后 41 PASS / 0 FAIL / 0 KNOWN）
 npm run smoke:parity        # 上游能力回归（字体/背景视频/GIF/多轨/Markdown 图片/alpha/单双段，约 50s）
+npm run smoke:style         # 样式真实渲染帧差证据（5 域 + 注释默认 + renderStartsAtZero + 短片，约 45s）
 npm run smoke:cancel        # 核心取消 API 验证（预取消/渲染中/静帧/并行/取消后再渲染）
+npm run docs:style          # 重新生成 docs/STYLE_REFERENCE.md（先 build；由 style list/preset list 生成）
 node scripts/make-example.mjs  # 重新生成 examples/demo（纯 JS PNG + ffmpeg 合成音频）
 ```
 
@@ -53,12 +65,17 @@ bin/pomchat.mjs
        ├─ src/cli/index.ts            参数解析、命令分发、进度/摘要/JSON 输出、退出码、SIGINT/SIGTERM 取消接线
        ├─ src/cli/subtitles.ts        ASS/SRT/LRC 零依赖解析（标签清理、说话人标签、时间平移/异常条目 warning）
        ├─ src/cli/subtitle-commands.ts importSubtitles()/projectFromSubtitles()：写 content/speakers、音频探测、exportRange
+       ├─ src/cli/style-commands.ts   runStyleCli()：style list/get/set/set-batch/reset 与 preset 子命令参数/输出
+       ├─ src/cli/errors.ts           CliUsageError（CLI_USAGE → 退出 2）
+       ├─ src/core/style.ts           listStyles/getStyle/setStyle/setStyleBatch/resetStyle + 预设 list/show/apply/save/export/import、原子写与格式保留
        ├─ src/core/project.ts         loadProject()：.pomchat → CliRenderConfig（解析相对资源路径、默认值、校验）
        ├─ src/core/validate.ts        validateProjectFile()：纯静态校验（一次收集全部 errors/warnings，不渲染/不联网；字幕引导）
        ├─ src/core/info.ts            inspectProject()：静态摘要（时长/帧数/字幕/说话人/图层/导出/缺失资源）
        ├─ src/core/init.ts            initProject() + 共享 buildProjectTemplate/installAudioAsset/assertProjectFileWritable
        ├─ src/schema/constants.ts     枚举、范围、默认值（与 project.ts / 组合实际使用对齐）
-       ├─ src/schema/project-schema.ts buildProjectSchema()：draft 2020-12 自包含工程 JSON Schema
+       ├─ src/schema/style-catalog.ts 样式单一事实来源：131 字段 + Markdown 7 条 + annotationDefaults + 中文说明/默认/范围/作用域
+       ├─ src/schema/style-presets.ts 内置 6 套样式预设（default/default-light/dark-glass/neon/minimal-mono/top-annotation）
+       ├─ src/schema/project-schema.ts buildProjectSchema()：draft 2020-12 自包含工程 JSON Schema（样式 defs 由 style-catalog 生成）
        ├─ src/core/doctor.ts          环境体检：版本、ffmpeg/ffprobe、浏览器、--ensure-browser
        └─ src/core/export.ts          exportVideo() / renderStill()：预处理 → fork worker → 原子替换产物
             ├─ src/core/remote-assets.ts   远端头像下载缓存（失败回退 AVATAR_PLACEHOLDER）
@@ -86,19 +103,24 @@ Remotion 组合（由 @remotion/bundler 直接打包 TSX，不经过 esbuild）�
 
 | 模块 | 职责 |
 | --- | --- |
-| `src/cli/index.ts` | `init` / `import-subs` / `from-subs` / `validate` / `info` / `schema` / `doctor` / `render` / `still`；参数解析（负数值/空串清晰报错、`--json` 前后置、`--version` 仅顶层、`--help --json` JSON envelope）；`render`/`still` 接 SIGINT/SIGTERM → AbortSignal（退出码 130）；`--json` 单对象输出；退出码 0 成功、1 运行/校验失败、2 用法错误、130 取消 |
+| `src/cli/index.ts` | `init` / `import-subs` / `from-subs` / `validate` / `info` / `schema` / `style` / `doctor` / `render` / `still`；参数解析（负数值/空串清晰报错、负数位置参数编码供 style set 使用、`--json` 前后置、`--version` 仅顶层、`--help --json` JSON envelope）；`render`/`still` 接 SIGINT/SIGTERM → AbortSignal（退出码 130）；`--json` 单对象输出（错误信封透传 `path/didYouMean/errors` 可选字段）；退出码 0 成功、1 运行/校验失败、2 用法错误、130 取消 |
+| `src/cli/style-commands.ts` | `style` 子命令路由/选项校验（`--domain/--slide/--effective/--dry-run/--json-patch/--annotation/--no-lock/--with-layout`）、预设参数互斥、人类可读输出；用法错误抛 `CliUsageError`（退出 2） |
+| `src/cli/errors.ts` | 共享 `CliUsageError` |
+| `src/core/style.ts` | 样式路径解析（`speakers.<id>[.style].<field>`、`chatLayout.<field>`、`background.<field>`、`background.slides[i].<field>`、`fontPresets.<id>.<field>`）、上下文默认值（注释默认/动态 slide/派生字体 family）、值解析、validate 差异校验（新 error 不写）、原子写并保留缩进/换行/末尾换行/BOM、未知字段 didYouMean、no-op/限作用域 warning、预设 apply/save/export/import（桌面 `{speakers,annotations}` 兼容） |
 | `src/cli/subtitles.ts` | 零依赖字幕解析器：`detectSubtitleFormat`、`parseSubtitleFile`；ASS（Format/Dialogue、`{...}`/`\N`/`\h`、Name→Style 回退）、SRT（多行、`,`/`.` 毫秒、HTML 标签剥离）、LRC（多标签展开、元数据忽略、同 start 合并、`--tail`）；`--offset` 平移/夹 0/丢弃、毫秒取整、结构化 warning |
 | `src/cli/subtitle-commands.ts` | `importSubtitles`（`--replace` 防覆盖、speakers 合并/新 id 分配/left-right 交替、只写 content/speakers、写入后 validate、exportRange 溢出 warning）与 `projectFromSubtitles`（init 模板、音频复制/ffprobe 时长探测、`exportRange = [0, ceilMs(max(字幕末+0.2, 音频时长))]`、nextSteps） |
-| `src/core/project.ts` | 读取 `.pomchat`；移植上游 `sanitizeProjectConfig` + `getExportConfig` 的默认值与路径解析；校验 `exportRange` 与音频存在性 |
-| `src/core/validate.ts` | 纯静态校验：结构/类型/枚举/范围/时间倒挂/speaker 引用/资源存在性（含 content 内本地 Markdown 图片 warning）/颜色白名单；字幕引导 `PROJECT_SUBTITLES_NOT_IMPORTED`（error）/`PROJECT_SUBTITLE_FILE_PRESENT`（warning）；一次收集全部 `errors`/`warnings`（含 `PROJECT_*` 码），不发网络、不 bundle |
+| `src/core/project.ts` | 读取 `.pomchat`；移植上游 `sanitizeProjectConfig` + `getExportConfig` 的默认值与路径解析；校验 `exportRange` 与音频存在性；默认值来自 `constants.ts`；显式 `type:"annotation"` 合并 `DEFAULT_ANNOTATION_STYLE`；保留 `background.renderStartsAtZero`；字体 `family` 缺失时按 `deriveFontPresetFamily(key)` 派生 |
+| `src/core/validate.ts` | 纯静态校验：结构/类型/枚举/范围/时间倒挂/speaker 引用/资源存在性（含 content 内本地 Markdown 图片 warning）/颜色白名单；字幕引导 `PROJECT_SUBTITLES_NOT_IMPORTED`（error）/`PROJECT_SUBTITLE_FILE_PRESENT`（warning）；样式字段由 `style-catalog.ts` 遍历生成校验，未知键 warning `PROJECT_UNKNOWN_STYLE_FIELD` + didYouMean，no-op/限作用域/UI-only/字体 family 缺失 warning，`ui.presets`/`ui.annotationPresets` 结构与样式字段校验；一次收集全部 `errors`/`warnings`（含 `PROJECT_*` 码），不发网络、不 bundle |
 | `src/core/info.ts` | 静态摘要：归一化 fps/dimensions、composition 同规则时长、字幕/说话人/图层统计、背景类型、音频可视化、导出字段、校验问题 |
 | `src/core/init.ts` | 脚手架：目录/文件/默认目标解析，最小完整工程 JSON，`--name`/`--audio`/`--force`，写入后自动 validate 并给 nextSteps；导出 `buildProjectTemplate`/`installAudioAsset`/`assertProjectFileWritable` 供 `from-subs` 复用 |
-| `src/schema/constants.ts` | 工程枚举、范围、颜色白名单（hex/数值 rgb/hsl/35 个常见小写命名色）与默认值（与 `project.ts`/组合一致，供 schema、validate、init 共用） |
-| `src/schema/project-schema.ts` | 生成 draft 2020-12、自包含（仅 `#/$defs/*`）的工程 JSON Schema（非空字符串 `pattern:"\\S"`、颜色 pattern 与 validate 一致），供 `pomchat schema` 输出 |
+| `src/schema/constants.ts` | 工程枚举、范围、颜色白名单（hex/数值 rgb/hsl/35 个常见小写命名色）与默认值（`DEFAULT_CHAT_LAYOUT` 含 topFade、`DEFAULT_BUBBLE_STYLE`、`DEFAULT_ANNOTATION_STYLE`；与 `project.ts`/组合一致，供 schema/validate/init/style-catalog 共用） |
+| `src/schema/style-catalog.ts` | 样式唯一元数据源：131 字段（speaker 8 / style 35 / layout 27 / background 7 / slide 48 / font 6）、Markdown 7 条语法与 ASS 内联说明、`ANNOTATION_DEFAULTS`、`STYLE_LIST_NOTES`、`deriveFontPresetFamily`、Levenshtein didYouMean 工具；schema/validate/style 命令/docs 生成均读取它 |
+| `src/schema/style-presets.ts` | 6 套内置预设（name/description/scope/完整 style 与 annotationStyle/layout 建议）；`clonePreset`/`getBuiltinPreset` |
+| `src/schema/project-schema.ts` | 生成 draft 2020-12、自包含（仅 `#/$defs/*`）的工程 JSON Schema（样式 defs 从 `style-catalog` 生成，含完整默认/中文说明/范围/枚举/颜色 pattern；`ui.presets`/`ui.annotationPresets` 内联 schema；保持 24 顶层属性、11 `$defs`）；供 `pomchat schema` 输出 |
 | `src/core/export.ts` | 父进程编排：头像缓存、音频可视化预计算、临时产物路径、fork worker、进度转发、`replaceExportOutput`、并行分段（`runParallelExport`）、`AbortSignal` 取消、清理；`resolveExportFormatForOutput` 按扩展名选择 alpha 格式；`ExportCancelledError` |
 | `src/core/parallel.ts` | 并行导出辅助：每段并发计算（`min(4, floor(cpu/2))`）、`runConcatMp4`（copy → libx264 重编码）、`muxPcmAudioIntoVideo`（PCM 混流） |
 | `src/core/worker.ts` | 子进程渲染：bundle 缓存、浏览器准备、硬件/GL 回退重试策略、`renderMedia` 帧复用分支、音频 post-mux、`renderStill`、cancel 消息 → Remotion `cancelSignal` |
-| `src/core/media-prep.ts` | 上游 `prepareInputProps`（绝对路径→本地媒体 URL、markdown 图片重映射、字体/GIF/背景处理）与 FFmpeg 混流（copy → PCM 回退） |
+| `src/core/media-prep.ts` | 上游 `prepareInputProps`（绝对路径→本地媒体 URL、markdown 图片重映射、字体/GIF/背景处理；保留工程 `background.renderStartsAtZero`，仅在并行裁剪时强制 true）与 FFmpeg 混流（copy → PCM 回退） |
 | `src/core/media-server.ts` | 127.0.0.1 临时媒体服务（`/media?path=...`），供浏览器加载本地媒体 |
 | `src/core/remote-assets.ts` | 远端 `http(s)` 头像下载缓存（Node 全局 `fetch`，失败回退 `AVATAR_PLACEHOLDER`） |
 | `src/core/static-frames.ts` | 静态帧计划与 ffconcat 编码（与上游 `electron/static-frames.cjs` 行为一致） |
@@ -147,6 +169,15 @@ JSON 额外带 `requestedFrame`。
   `exportRange = {start:0, end: ceilMs(max(字幕最大 end + 0.2, 音频时长 ?? 0))}` → `buildProjectTemplate`（30fps /
   1280x720 / 默认导出字段，`subtitleFormat`=实际格式）→ 写入由字幕生成的 `speakers`/`content` → 自动 `validate`
   并生成 `nextSteps`。`--replace` 为 `--force` 别名。详细解析/映射规则见决策 09。
+
+### 样式控制数据流（`style`，决策 10）
+
+- **目录**：`src/schema/style-catalog.ts` 定义 131 字段 + 7 条 Markdown 语法 + `ANNOTATION_DEFAULTS` + notes。`project-schema.ts` 的样式 defs 由目录生成；`validate.ts` 的样式字段校验遍历目录生成；`docs/STYLE_REFERENCE.md` 由 `scripts/generate-style-reference.mjs` 调用 `style list/preset list --json` 生成。
+- **读取**：`style list [project]`/`get` 读取 `.pomchat` 原始文档（不触发 `loadProject` 的音频/资源解析），按路径模板解析具体路径；`explicit`/`value` 来自原始 JSON，`default/effective` 按上下文计算（显式注释说话人用 `DEFAULT_ANNOTATION_STYLE`；slide 动态默认按 index/画布；字体 family 缺失时用 `deriveFontPresetFamily`；`paddingLeft/Right` 生效值回退 `paddingX`）。
+- **修改**：`style set`/`set-batch`/`reset`/`preset apply/save/import` 先克隆文档，在副本上改字段/应用预设/合并 `ui.presets`，然后调用 `validateProjectDocument` 对比修改前后的 errors；只要出现新 error（或路径解析失败）就不写文件。写文件时检测原文件的缩进/换行(`CRLF`/`LF`)/末尾换行/BOM，`JSON.stringify` 后原子替换（同目录临时文件 → `replaceExportOutput`）。`--dry-run` 不写。`style set` 值解析：字符串/enum/color 允许裸值（含双/单引号包裹）；number/integer/boolean/colorArray 需 JSON 字面量；CLI 会把独立的负数位置参数编码后传给 `style` 命令。
+- **预设**：`src/schema/style-presets.ts` 内置 6 套（完整 `style`/`annotationStyle` 具体值 + 建议 `layout`）。`apply` 按目标选择 `style`/`annotationStyle`（项目 `ui.presets`/`ui.annotationPresets` 优先，其次内置），写入 `{...contextDefaults, ...existingStyle, ...presetStyle}` + `preset`/`lockPreset`（`--no-lock` 关）；`--with-layout` 才应用 `layout`。`--annotation` 目标为 `speakers.ANNOTATION`（不存在时按 `ANNOTATION_DEFAULTS.speaker` 创建）；`--speaker <id>` 必须存在且若说话人 `type:"annotation"` 按注释样式/scope 处理。`save` 将当前 speaker 样式（合并上下文默认）写入 `ui.presets`/`ui.annotationPresets` 的 `{style,avatar,side}`；`export` 输出 `{speakers,annotations}`（工程 ui 集合 + 被说话人 `preset` 引用的内置预设）；`import` 兼容导出文件、`ui.presets`/`ui.annotationPresets`、顶层 `annotations`、工程 `speakers`/扁平 map，payload 归一化与桌面一致，重名追加 ` (2)`，写前同样做 validate 新 error 检查。
+- **validate 增强**：未知样式键 warning（不升级 error）；`ui.presets`/`ui.annotationPresets` 结构校验；`PROJECT_FONT_FAMILY_MISSING`（本地字体也缺失时只报 `PROJECT_MISSING_ASSET` 不叠加）；no-op/限作用域 warning（`PROJECT_STYLE_FIELD_NO_EFFECT`/`PROJECT_STYLE_FIELD_LIMITED_SCOPE`）；`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`；`PROJECT_UI_ONLY_FIELD`。噪声控制：普通说话人 `style.margin` 不在 validate 告警（仅 `style set`），`slides[].fit/position` 在 validate 仅对非 overlay 的 image/缺省类型告警（`style set` 对所有类型告警）。
+- **修复**：`loadProject` 保留 `background.renderStartsAtZero`，`media-prep` 不再覆盖用户值（仅并行裁剪强制 true）；显式 `type:"annotation"` 说话人合并 `DEFAULT_ANNOTATION_STYLE`；`fontPresets.*.family` 缺失时派生 `PomChat_Font_<id>`。
 
 ## 4. 缓存与临时文件
 
@@ -203,14 +234,23 @@ JSON 额外带 `requestedFrame`。
     imported,speakers,speakersAdded,durationSeconds,exportRange,valid,errors,warnings,summary,nextSteps}`；目标
     冲突 `CLI_TARGET_EXISTS`、`--audio` 源缺失 `PROJECT_NOT_FOUND`、目标为目录 `CLI_INVALID_OPTION`（均退出 1）；
     用法错误（扩展名/空 `--title`/`--speaker`/`--offset`/`--tail`/`-o`/`--audio`）`CLI_USAGE`（退出 2）。
-  详细契约见 `docs/decisions/07-agent-cli-schema.md` 与 `docs/decisions/09-subtitle-import.md`。
+  - `style list|get|set|set-batch|reset|preset ...`：`command:"style"`，`action` 标识动作；输出字段与 JSON 形状见
+    决策 10 与下方「样式控制数据流」。`--json` 错误信封 `{ok:false,command:"style",error:{code,message,path?,didYouMean?,errors?}}`；
+    用法错误退出 2，路径/字段/校验/文件错误退出 1；`style set`/`set-batch`/`reset`/`preset apply` 成功输出含
+    `changed/dryRun/valid/errors/warnings/affectedRender`（apply 无 `dryRun/affectedRender`）。
+  详细契约见 `docs/decisions/07-agent-cli-schema.md`、`docs/decisions/09-subtitle-import.md` 与
+  `docs/decisions/10-style-control.md`。
 - **错误码与退出码**：`PROJECT_NOT_FOUND` / `PROJECT_INVALID_JSON` / `PROJECT_INVALID_SHAPE` /
   `PROJECT_INVALID_RANGE` / `PROJECT_MISSING_AUDIO` / `PROJECT_MISSING_FIELD` / `PROJECT_INVALID_TYPE` /
   `PROJECT_INVALID_VALUE` / `PROJECT_UNKNOWN_SPEAKER`（error）；`PROJECT_MISSING_ASSET`（含 `content[].text`
   内本地 Markdown 图片）/ `PROJECT_AUDIO_VIZ_NO_AUDIO`（warning，path 精确到 `background.slides[i]`）/
   `PROJECT_SUBTITLE_FILE_PRESENT`（warning：content 空但工程目录顶层有 `.ass/.srt/.lrc`）/
   `SUBS_CONTENT_BEYOND_EXPORT_RANGE` / `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_SKIPPED_*` / `SUBS_TIME_CLAMPED`
-  （字幕导入 warnings）。
+  （字幕导入 warnings）；`STYLE_UNKNOWN_FIELD`（附 `error.didYouMean`）/ `STYLE_INVALID_PATH` /
+  `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` / `STYLE_INVALID_TARGET` / `STYLE_PRESET_FILE_INVALID` /
+  `STYLE_INVALID_PRESET_NAME`（样式命令 error，退出 1）；样式相关 warning：`PROJECT_UNKNOWN_STYLE_FIELD`（含
+  message didYouMean）、`PROJECT_FONT_FAMILY_MISSING`、`PROJECT_STYLE_FIELD_NO_EFFECT`、
+  `PROJECT_STYLE_FIELD_LIMITED_SCOPE`、`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`、`PROJECT_UI_ONLY_FIELD`。
 
   | 错误码 | 退出码 | 说明 |
   | --- | --- | --- |
@@ -222,21 +262,34 @@ JSON 额外带 `requestedFrame`。
   | `CLI_CONTENT_EXISTS` | 1 | `import-subs` 目标工程已有非空 `content[]` 且未传 `--replace` |
   | `SUBS_NOT_FOUND` / `SUBS_EMPTY` / `SUBS_INVALID_FORMAT` | 1 | 字幕文件不可读 / 空或无可用条目 / ASS 缺 `[Events]`/`Format`、SRT 无 `-->` 或合法时间、LRC 无时间标签 |
   | `PROJECT_SUBTITLES_NOT_IMPORTED` | 1 | 校验错误：`content[]` 为空且 `assPath` 非空；消息指向 `import-subs`/`from-subs` |
+  | `STYLE_UNKNOWN_FIELD` | 1 | 样式路径/字段未知；`error.didYouMean` 给最近路径，`style set` 不写文件 |
+  | `STYLE_INVALID_PATH` | 1 | 样式路径非法，或父对象（speaker/slide/fontPreset）不存在；`style` 不凭空创建父对象 |
+  | `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` / `STYLE_INVALID_TARGET` / `STYLE_PRESET_FILE_INVALID` / `STYLE_INVALID_PRESET_NAME` | 1 | 预设未知 / scope 不匹配 / apply/save 目标不存在 / 预设文件非对象或无预设 / 空白预设名 |
   | `CLI_MISSING_OUTPUT` | 1 | 仅在直接调用核心 API `exportVideo`/`renderStill` 时出现；CLI 缺 `-o` 报 `CLI_USAGE`（退出 2） |
   | `PROJECT_*` | 1 | 工程不可读/非法 JSON/缺音频等运行/校验错误；`validate` 以完整校验报告形式返回 |
   | `RENDER_FAILED` / `PROJECT_ERROR` | 1 | 无具体 code 的兜底错误（CLI `main` 兜底为 `RENDER_FAILED`；`validate` 读取阶段意外错误兜底 `PROJECT_ERROR`） |
 
   完整映射见 `docs/decisions/07-agent-cli-schema.md`。
-- **Schema 与 validate**：共享 `src/schema/constants.ts`；schema 为 draft 2020-12、自包含无外部 `$ref`。
-  validate 是手写收集式校验（不引新依赖），额外检查 `end > start`、speaker 引用（含隐式 `ANNOTATION`）、本地
-  资源存在性（含 content 内本地 Markdown 图片 warning）。非空字符串用 `trim()` + schema `pattern:"\\S"` 对齐；
-  颜色白名单（hex、数值 rgb/rgba/hsl/hsla、35 个常见小写命名色）schema/validate 共用 `COLOR_PATTERN`。
-  改字段/范围时需同步 `constants.ts`、`project-schema.ts`、`validate.ts`、决策 04/07。
+- **Schema 与 validate**：共享 `src/schema/constants.ts` 与 `src/schema/style-catalog.ts`；schema 为 draft 2020-12、
+  自包含无外部 `$ref`。样式字段属性/默认/描述由 `style-catalog.ts` 生成到 schema，`validate.ts` 也遍历同一目录
+  生成类型/范围/枚举/颜色校验（测试断言目录字段集合 == schema 属性集合 == validate 路径覆盖，仅排除明确列出的
+  容器/非样式键）。validate 额外检查 `end > start`、speaker 引用（含隐式 `ANNOTATION`）、本地资源存在性（含
+  content 内本地 Markdown 图片 warning）、未知样式键 warning（不升级 error，保持 `additionalProperties:true`）、
+  字体 family 缺失 warning、no-op/限作用域 warning 与 UI-only warning。非空字符串用 `trim()` + schema
+  `pattern:"\\S"` 对齐；颜色白名单（hex、数值 rgb/rgba/hsl/hsla、35 个常见小写命名色）schema/validate 共用
+  `COLOR_PATTERN`。改样式字段/默认/范围时顺序：改 `style-catalog.ts`（必要时 `constants.ts`/`style-presets.ts`）→
+  `npm run build` → `npm run docs:style` 重新生成 `docs/STYLE_REFERENCE.md` → 跑 `npm test`（含目录↔schema↔validate
+  一致性断言）与 `smoke:style`。决策 04/07/10。
 - **字幕导入**：`src/cli/subtitles.ts` 手写零依赖解析（不新增 npm 包）；`from-subs` 复用 `init` 模板与音频安装，
   用现有 `binaries.ts` ffprobe 探测时长；ASS/SRT/LRC 只保留文本/时间/说话人，不保留样式/特效/定位；
   仅 UTF-8、仅 `.ass/.srt/.lrc`。规则见决策 09；改解析规则时同步 `fixtures/subs` 与 `docs/decisions/09`。
+- **样式控制**：`style-catalog.ts` 是样式唯一元数据来源；不要在 `project-schema.ts`/`validate.ts`/`style` 命令里
+  手写第二份样式字段表。样式写命令必须保留未知字段/缩进/换行/BOM 并原子替换；写前用 `validateProjectDocument`
+  对比新 error，出现新 error 不写。无效果/仅注释/仅多轨/被遮蔽字段必须在目录 `affectsRender/scopeNotes` 标注并
+  在 `validate` 或 `style set` 给 warning。**不包含**气泡长图 snapshot 与 ASS 样式自动映射/反向导出。规则见决策 10。
 - **验证门槛**：改动后至少跑 `npm run typecheck && npm run build && npm test`（涉及 CLI/Schema/文档时再跑
-  `npm run qa`）以及 `npm run smoke`；涉及组合/上游同步时再跑 `still` 并目检 PNG 或对比帧 md5。
+  `npm run qa`）以及 `npm run smoke`；涉及样式/目录/预设时再跑 `npm run test:style`、`npm run smoke:style`，改过
+  目录字段后跑 `npm run docs:style`；涉及组合/上游同步时再跑 `still` 并目检 PNG 或对比帧 md5。
 
 ## 6. 已知坑与上游行为
 
@@ -326,6 +379,46 @@ JSON 额外带 `requestedFrame`。
     为空、无 `assPath`、但工程目录顶层有 `.ass/.srt/.lrc` → warning `PROJECT_SUBTITLE_FILE_PRESENT`（仍退出 0）；
     既无 `assPath` 也无字幕文件时空 content 仍合法（QA 验收依赖）。`info` 仍对任何可解析对象退出 0，`valid:false`
     反映引导错误。
+23. **样式目录与 schema/validate 同步（决策 10）**：
+    - 目录 131 字段 + 7 Markdown；`project-schema.ts`/`validate.ts` 的样式部分由 `style-catalog.ts` 生成。改字段/默认/
+      范围必须改目录并重新生成 `docs/STYLE_REFERENCE.md`；测试会断言目录↔schema 集合一致、131 字段逐一非法值都在
+      精确路径产生 validate error。`ui.presets`/`ui.annotationPresets` 在 schema 中用内联对象 schema，**不要新增
+      `$defs` 条目**（QA 断言 `$defs` 恰为 11、顶层属性 24、`$id` 仍 0.2.0）。
+    - **注释默认**：`loadProject` 对显式 `type:"annotation"` 说话人合并 `DEFAULT_ANNOTATION_STYLE`（`#111827`/fontSize
+      24/paddingX 24/maxWidth 720/annotationPosition bottom 等）；普通说话人仍合并 `DEFAULT_BUBBLE_STYLE`。隐式
+      `ANNOTATION` 仍用 `DEFAULT_ANNOTATION_SPEAKER`。smoke 实测显式仅 `textColor` 与隐式默认帧 md5 一致。
+    - **`renderStartsAtZero`**：`loadProject` 必须保留 `background.renderStartsAtZero`（曾经漏字段导致写了无效）；
+      `media-prep.ts` 仅在并行裁剪（`trimmedToExportRange`）时强制置 true，否则保留用户值。smoke 用动画背景视频
+      在 `exportRange.start=1` 对比 false/true 首帧 md5 不同。
+    - **字体 family**：`fontPresets.*.family` 缺失时 `normalizeFontPresets` 派生 `PomChat_Font_<id>`；validate 只在
+      字体文件本地存在或为远程 URL 时给 `PROJECT_FONT_FAMILY_MISSING`（本地字体也缺失时只报 `PROJECT_MISSING_ASSET`，
+      避免 QA 精确 warning 断言回归）。样式引用必须写 `"Family", sans-serif`（自动 CJK 回退）。
+    - **无效果/限作用域字段与噪声控制**：`style.scale`、`speaker.theme`、未知预设的 `preset/lockPreset`、单独
+      `showMeta:false`、image 图层 `slides[].fit/position` 给 `PROJECT_STYLE_FIELD_NO_EFFECT`；普通说话人的
+      `margin/maxWidth/animationStyle/annotation*` 给 `PROJECT_STYLE_FIELD_LIMITED_SCOPE`（`margin` 仅在 `style set`
+      提示，**不在 validate 告警**，因为 `examples/demo`、`fixtures/render/tiny` 与 QA 合成工程都带普通 speaker margin
+      且断言 0 warning）；`slides[].fit/position` 在 validate 仅对非 overlay 的 image/缺省类型告警（现有示例/QA 的
+      text/audio-viz 与 overlay 图层带 position）。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 对正整数（疑似毫秒）提示；`PROJECT_UI_ONLY_FIELD`
+      对 `ui.themeColor`/`bubbleSnapshot*` 等已知 UI-only 键提示；未知 `ui` 键与顶层未知字段不告警。
+    - **未知样式字段**：只对已知样式命名空间（speakers.*、speakers.*.style、chatLayout、background、
+      background.slides[i]、fontPresets.*、ui.presets/annotationPresets 的样式对象）未知键发 warning
+      `PROJECT_UNKNOWN_STYLE_FIELD`（message 含 `Did you mean`），不升级为 error（保持上游/未来字段兼容）。
+    - **预设与桌面剥离 ui**：桌面保存 `.pomchat` 会剥离 `ui`（`ui.presets`/`ui.annotationPresets`/`ui.fontPresets`），
+      所以 `style preset apply` 必须把预设展开写成具体 `speaker.style` 键值（不依赖 `ui.presets`）；`save/export`
+      才写/读 `ui.presets`/`ui.annotationPresets`，`export` 输出桌面 `{speakers,annotations}` 格式并附带被说话人引用
+      的内置预设以便往返。`import` 优先 ui.presets/ui.annotationPresets，其次顶层 `annotations`/工程 `speakers`/
+      扁平 map（与桌面 `collectImportedPresets` 一致），重名追加 ` (2)`。
+    - **样式写命令边界**：`style set` 不创建 speaker/slide/fontPreset 父对象（可创建已有 speaker 的 `style` 与工程
+      `chatLayout`/`background` 容器）；字符串字段可裸值、数字/布尔/数组需 JSON 字面量；负数值允许作为位置参数（CLI
+      在 parseArgs 前给独立负数 token 加内部前缀，style 命令解码）；`style set`/`set-batch` 写前对比
+      `validateProjectDocument` 前后 errors，任何新 error 整批不写；原子替换沿用 `replaceExportOutput`，保留缩进/
+      CRLF-LF/末尾换行/BOM/未知字段。`style set-batch --json-patch` 支持路径映射与嵌套对象 patch；非法 JSON/非对象为
+      `CLI_USAGE`（退出 2）。`style list --domain markdown` 返回 7 条语法 + ASS 内联覆盖说明。
+    - **CLI 错误信封扩展**：`error` 可额外带 `path`、`didYouMean`、`errors`（仅存在时输出；既有命令无这些字段，旧测试
+      不受影响）；`CliUsageError` 抽到 `src/cli/errors.ts` 供 `style-commands.ts` 复用（`instanceof` 仍判退出 2）。
+    - **预设文件/ASS 排除范围**：不实现气泡长图 snapshot（`ui.bubbleSnapshot*` 仅桌面长图导出，validate 给
+      `PROJECT_UI_ONLY_FIELD`）与 ASS 样式自动映射/反向导出（`assPath/subtitleFormat` 仍元数据）；不要误把
+      `ASS:<Style>:<epoch>` 预设当作可渲染样式（其 style 是原始 ASS 字段，导入后仅作元数据/警告未知键）。
 
 ## 7. 本机验证记录（2026-12-24，Windows x64 / Node v24.22.1 / npm 11.19.1）
 
@@ -418,6 +511,38 @@ JSON 额外带 `requestedFrame`。
 - 门槛：`npm run typecheck && npm run build && npm test` **35/35 通过**（约 33s）；`node scripts/qa-acceptance.mjs`
   复跑仍为 **41 PASS / 0 FAIL / 0 KNOWN**（空 content 兼容未破坏）。
 
+### 样式目录与 `style` 命令面（2026-12-24，决策 10）
+
+- 新增 `src/schema/style-catalog.ts`（131 字段 + 7 Markdown + `ANNOTATION_DEFAULTS`）、`style-presets.ts`（6 内置预设）、
+  `src/core/style.ts`、`src/cli/style-commands.ts`、`src/cli/errors.ts`；`scripts/test-style.mjs`（18 项）、
+  `scripts/smoke-style.mjs`、`scripts/generate-style-reference.mjs`；文档 `docs/decisions/10-style-control.md`、
+  `docs/STYLE_REFERENCE.md`（自动生成，291 行）。不新增依赖、不改 `src/remotion/**`/`examples/**`/`fixtures/**`/QA 脚本。
+- 目录/契约：`style list` 131 字段 + 7 语法（目录版本 `1.0.0`）；schema 仍 24 顶层属性/11 `$defs`/`$id` 0.2.0；
+  测试断言目录字段集合==schema 属性集合、131 字段逐一注入非法值在 validate 精确路径报错；`style set` 保留
+  4 空格缩进/CRLF/末尾换行/未知字段；非法路径/值/范围/枚举/颜色/父对象缺失均退出 1 且文件字节不变；`set-batch`
+  含一坏字段时整批不写；负数位置值可写。
+- 修复实测：`loadProject` 保留 `background.renderStartsAtZero` 且 `media-prep` 不再覆盖；显式 `type:"annotation"`
+  仅 `textColor` 合并注释默认（`#111827`/fontSize 24/paddingX 24/maxWidth 720）；`fontPresets.f1.family` 缺失派生
+  `PomChat_Font_f1` 并给 `PROJECT_FONT_FAMILY_MISSING`（本地字体也缺失时仅 `PROJECT_MISSING_ASSET`）。validate 新
+  warning 对 `examples/demo`、`examples/parity/*`、`fixtures/render/tiny`、`fixtures/valid/minimal` 均 0 误报；
+  `fixtures/invalid/missing-assets` 仍恰好 4 条 `PROJECT_MISSING_ASSET`，`audio-viz-no-audio` 仍 1 条
+  `PROJECT_AUDIO_VIZ_NO_AUDIO`。
+- `npm run typecheck && npm run build`：通过（`dist/cli.js` 约 325 KB、`dist/worker.js` 62 KB）。
+- `npm test`：**53/53 通过**（35 CLI + 18 style，约 30–34s）。
+- `node scripts/qa-acceptance.mjs`：**41 PASS / 0 FAIL / 0 KNOWN**（约 46s；曾因 QA synthetic overlay image 图层的
+  `position` 触发 slide no-op warning 失败 1 项，改为 validate 仅对非 overlay image 层告警后通过；`style set` 仍对
+  所有图层类型提示）。
+- `npm run smoke`：通过（doctor/still 4.8s 1280x720/240 帧、render 8s demo 约 6.7s NVENC h264_nvenc、ffprobe h264+aac）。
+- `npm run smoke:style`：通过，**40.6s**（缓存冷启动约 44.8s），11 张 still + 1 个短 MP4（`.tmp/style/smoke/`）：
+  基线帧 6 md5 `1d72ddc4757d0a2c447b86233fc0c146`；`speaker.style.bgColor`→`f869b4c2…`、
+  `chatLayout.bubbleScale`→`f5370fdf…`、`background.blur`→`a09332e3…`、`background.slides[0].audioVizColor`→
+  `4c573ed3…`、`fontPresets.smoke.family`→`b1cfe86c…` 全部变化；注释隐式 vs 显式仅 textColor 均
+  `81b51bbb6bc3966b5c3ff4d61ecca0fa`（显式蓝底 `5e459bc2…` 不同）；`renderStartsAtZero` false
+  `01769165465d48cdaf60670955890432` vs true `7de1bc4739213fe7e0c1567cb90ae76a`；neon 预设 apply 后 160x90/5fps/
+  0.6s CPU 短片成功（h264，3027 字节，约 2.9s）。
+- 文档：`README.md`（命令表/选项/契约/脚本）、`docs/AGENT_GUIDE.md`（新增样式章节与错误表）、`docs/DEVELOPMENT.md`、
+  `docs/decisions/10-style-control.md`、`docs/STYLE_REFERENCE.md`（`npm run docs:style` 可重生成）。
+
 ## 8. 决策索引
 
 | 编号 | 决策 | 文档 | 摘要 |
@@ -431,3 +556,4 @@ JSON 额外带 `requestedFrame`。
 | 07 | Agent 命令面与 Project Schema（第二阶段） | [`decisions/07-agent-cli-schema.md`](decisions/07-agent-cli-schema.md) | `init` / `validate` / `info` / `schema` + `still --frame`；JSON 契约、错误/警告码→退出码、validate↔schema 规则（含 Markdown 本地图片 warning 与颜色白名单）、init 行为、参数边界、SIGINT/SIGTERM 取消（退出 130）与测试 |
 | 08 | 并行分段导出与第二阶段核心变更 | [`decisions/08-parallel-segments.md`](decisions/08-parallel-segments.md) | 恢复上游双 worker 分段/拼接/PCM 混流与 16s 对比数据；`.mov/.webm`→alpha 实测；取消 API；parity 样例；Linux 沙箱/字体告警核查 |
 | 09 | 字幕导入与从字幕生成工程 | [`decisions/09-subtitle-import.md`](decisions/09-subtitle-import.md) | `import-subs` / `from-subs`；ASS/SRT/LRC 零依赖解析、说话人映射、`--offset`/`--tail`、`exportRange` 算法与音频探测、validate 字幕引导与错误码 |
+| 10 | 样式目录与 `style` 命令面 | [`decisions/10-style-control.md`](decisions/10-style-control.md) | `style-catalog.ts` 单一来源（131 字段 + 7 Markdown + 注释默认）、`style list/get/set/set-batch/reset`、内置/项目预设 list/show/apply/save/export/import、validate 未知键 didYouMean 与 no-op/限作用域/UI-only warning、renderStartsAtZero/注释默认/font family 修复、排除 snapshot 与 ASS 映射 |

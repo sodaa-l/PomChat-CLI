@@ -6,26 +6,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { computeDurationInFrames, ProjectError, resolveProjectResourcePath } from './project.js';
 import {
-  ANIMATION_STYLES,
-  AUDIO_VIZ_LIMITS,
-  BUBBLE_MAX_WIDTH_PERCENT,
   DIMENSION_MIN,
   EXPORT_FORMATS,
   EXPORT_HARDWARE_VALUES,
   EXPORT_QUALITIES,
-  FIT_VALUES,
-  FONT_STYLES,
   isColorString,
   isOneOf,
   isPlainObject,
-  POSITION_VALUES,
-  SIDE_VALUES,
-  SLIDE_LAYERS,
-  SLIDE_TYPES,
-  SPEAKER_THEMES,
-  SPEAKER_TYPES,
-  TEXT_ALIGNS,
 } from '../schema/constants.js';
+import {
+  STYLE_FIELDS_BY_DOMAIN,
+  deriveFontPresetFamily,
+  nearestFieldKey,
+  type StyleDomain,
+  type StyleField,
+} from '../schema/style-catalog.js';
+import { BUILTIN_PRESET_NAMES } from '../schema/style-presets.js';
 
 export interface ValidationIssue {
   code: string;
@@ -331,6 +327,86 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
     }
   };
 
+  // ---- catalog-driven style validation helpers ----
+  const domainKeys = (domain: StyleDomain): Set<string> =>
+    new Set(STYLE_FIELDS_BY_DOMAIN[domain].map((entry) => entry.key));
+
+  const warnUnknownFields = (
+    obj: Record<string, any>,
+    domain: StyleDomain,
+    base: string,
+    allowed: readonly string[] = [],
+  ) => {
+    const known = domainKeys(domain);
+    const extra = new Set(allowed);
+    for (const key of Object.keys(obj)) {
+      if (known.has(key) || extra.has(key)) continue;
+      const suggestion = nearestFieldKey(domain, key);
+      const issuePath = child(base, key);
+      warn(
+        'PROJECT_UNKNOWN_STYLE_FIELD',
+        issuePath,
+        `Unknown field "${key}"${base ? ` in ${base}` : ''}.${suggestion ? ` Did you mean "${suggestion}"?` : ''} This field is ignored by the renderer.`,
+      );
+    }
+  };
+
+  const validateCatalogValue = (entry: StyleField, value: unknown, issuePath: string) => {
+    switch (entry.type) {
+      case 'string':
+        checkString(value, issuePath);
+        return;
+      case 'number':
+      case 'integer':
+        checkNumber(value, issuePath, {
+          min: entry.min,
+          max: entry.max,
+          exclusiveMin: entry.exclusiveMin,
+          integer: entry.type === 'integer',
+        });
+        return;
+      case 'boolean':
+        checkBoolean(value, issuePath);
+        return;
+      case 'color':
+        checkColor(value, issuePath);
+        return;
+      case 'enum':
+        checkEnum(value, issuePath, (entry.enum || []) as readonly string[]);
+        return;
+      case 'colorArray': {
+        if (!Array.isArray(value)) {
+          err('PROJECT_INVALID_TYPE', issuePath, `Expected an array of colors, got ${jsonType(value)}.`);
+          return;
+        }
+        const minItems = entry.minItems ?? 0;
+        const maxItems = entry.maxItems ?? Number.MAX_SAFE_INTEGER;
+        if (value.length < minItems || value.length > maxItems) {
+          err(
+            'PROJECT_INVALID_VALUE',
+            issuePath,
+            `Expected ${minItems}-${maxItems} colors, got ${value.length}.`,
+          );
+        }
+        value.forEach((colorValue, colorIndex) => checkColor(colorValue, itemPath(issuePath, colorIndex)));
+        return;
+      }
+    }
+  };
+
+  const validateStyleFields = (
+    obj: Record<string, any>,
+    domain: StyleDomain,
+    base: string,
+    options: { skip?: ReadonlySet<string> } = {},
+  ) => {
+    for (const entry of STYLE_FIELDS_BY_DOMAIN[domain]) {
+      if (options.skip?.has(entry.key)) continue;
+      if (!has(obj, entry.key)) continue;
+      validateCatalogValue(entry, obj[entry.key], child(base, entry.key));
+    }
+  };
+
   // ---- top-level scalar / export fields ----
   optional(parsed, 'projectId', '', (value, p) => checkString(value, p));
   optional(parsed, 'projectTitle', '', (value, p) => checkString(value, p));
@@ -400,70 +476,47 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
       err('PROJECT_INVALID_TYPE', p, `Expected an object, got ${jsonType(slide)}.`);
       return 'image';
     }
-    const type = has(slide, 'type') ? checkEnum(slide.type, child(p, 'type'), SLIDE_TYPES) ?? 'image' : 'image';
-    optional(slide, 'id', p, (value, q) => checkString(value, q));
-    optional(slide, 'name', p, (value, q) => checkString(value, q));
-    optional(slide, 'visible', p, (value, q) => checkBoolean(value, q));
-    optional(slide, 'isTemplate', p, (value, q) => checkBoolean(value, q));
-    optional(slide, 'image', p, (value, q) => checkString(value, q));
-    optional(slide, 'text', p, (value, q) => checkString(value, q));
-    optional(slide, 'intrinsicWidth', p, (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-    optional(slide, 'intrinsicHeight', p, (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-
+    const typeEntry = STYLE_FIELDS_BY_DOMAIN.slide.find((entry) => entry.key === 'type')!;
+    let type = 'image';
+    if (has(slide, 'type')) {
+      const checked = checkEnum(slide.type, child(p, 'type'), (typeEntry.enum || []) as readonly string[]);
+      if (checked) type = checked;
+    }
     const start = requiredNumber(slide, 'start', p, { min: 0 });
     const end = requiredNumber(slide, 'end', p, {});
     if (start !== undefined && end !== undefined && !(end > start)) {
       err('PROJECT_INVALID_RANGE', child(p, 'end'), `${child(p, 'end')} (${end}) must be greater than start (${start}).`);
     }
 
-    optional(slide, 'fit', p, (value, q) => checkEnum(value, q, FIT_VALUES));
-    optional(slide, 'position', p, (value, q) => checkEnum(value, q, POSITION_VALUES));
-    optional(slide, 'scale', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'offsetX', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'offsetY', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'rotation', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'backgroundOrder', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'overlayOrder', p, (value, q) => checkNumber(value, q));
-    optional(slide, 'layer', p, (value, q) => checkEnum(value, q, SLIDE_LAYERS));
-    optional(slide, 'inheritBackgroundFilters', p, (value, q) => checkBoolean(value, q));
-    optional(slide, 'animationStyle', p, (value, q) => checkEnum(value, q, ANIMATION_STYLES));
-    optional(slide, 'animationDuration', p, (value, q) => checkNumber(value, q, { min: 0 }));
-    optional(slide, 'opacity', p, (value, q) => checkNumber(value, q, { min: 0, max: 1 }));
+    validateStyleFields(slide, 'slide', p, { skip: new Set(['type', 'start', 'end']) });
+    warnUnknownFields(slide, 'slide', p);
 
-    for (const key of ['imageBorderColor', 'imageShadowColor', 'textColor', 'textStrokeColor', 'textShadowColor', 'audioVizColor']) {
-      optional(slide, key, p, (value, q) => checkColor(value, q));
-    }
-    for (const key of ['imageBorderWidth', 'imageShadowSize', 'textStrokeWidth', 'textShadowSize']) {
-      optional(slide, key, p, (value, q) => checkNumber(value, q, { min: 0 }));
-    }
-    optional(slide, 'fontFamily', p, (value, q) => checkString(value, q));
-    optional(slide, 'fontSize', p, (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-    optional(slide, 'fontWeight', p, (value, q) => checkString(value, q));
-    optional(slide, 'textAlign', p, (value, q) => checkEnum(value, q, TEXT_ALIGNS));
-
-    optional(slide, 'audioVizMode', p, (value, q) => checkEnum(value, q, ['energy', 'spectrum'] as const));
-    optional(slide, 'audioVizColorMode', p, (value, q) => checkEnum(value, q, ['solid', 'gradient'] as const));
-    optional(slide, 'audioVizCornerStyle', p, (value, q) => checkEnum(value, q, ['rounded', 'square'] as const));
-    optional(slide, 'audioVizAlignment', p, (value, q) => checkEnum(value, q, ['center', 'bottom'] as const));
-    optional(slide, 'audioVizBars', p, (value, q) => checkNumber(value, q, { min: AUDIO_VIZ_LIMITS.bars.min, max: AUDIO_VIZ_LIMITS.bars.max }));
-    optional(slide, 'audioVizGain', p, (value, q) => checkNumber(value, q, { min: AUDIO_VIZ_LIMITS.gain.min, max: AUDIO_VIZ_LIMITS.gain.max }));
-    optional(slide, 'audioVizSmoothing', p, (value, q) => checkNumber(value, q, { min: AUDIO_VIZ_LIMITS.smoothing.min, max: AUDIO_VIZ_LIMITS.smoothing.max }));
-    optional(slide, 'audioVizWidth', p, (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-    optional(slide, 'audioVizHeight', p, (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-    optional(slide, 'audioVizColors', p, (value, q) => {
-      if (!Array.isArray(value)) {
-        err('PROJECT_INVALID_TYPE', q, `Expected an array of colors, got ${jsonType(value)}.`);
-        return;
-      }
-      if (value.length < AUDIO_VIZ_LIMITS.colors.min || value.length > AUDIO_VIZ_LIMITS.colors.max) {
-        err(
-          'PROJECT_INVALID_VALUE',
-          q,
-          `Expected ${AUDIO_VIZ_LIMITS.colors.min}-${AUDIO_VIZ_LIMITS.colors.max} colors, got ${value.length}.`,
+    // No-op / limited-scope warnings. fit/position are only reported for background-layer
+    // image/default layers so existing upstream-style text/audio-viz/overlay examples keep
+    // zero noise (style set still warns for every layer type).
+    if ((type === 'image' || !has(slide, 'type')) && slide.layer !== 'overlay') {
+      if (has(slide, 'fit')) {
+        warn(
+          'PROJECT_STYLE_FIELD_NO_EFFECT',
+          child(p, 'fit'),
+          'slides[].fit is not read by the renderer (desktop render does not use it either; only the preview selection box estimates it). Use intrinsicWidth/intrinsicHeight/scale instead.',
         );
       }
-      value.forEach((colorValue, colorIndex) => checkColor(colorValue, itemPath(q, colorIndex)));
-    });
+      if (has(slide, 'position')) {
+        warn(
+          'PROJECT_STYLE_FIELD_NO_EFFECT',
+          child(p, 'position'),
+          'slides[].position is not read by the renderer or desktop render; setting it has no effect.',
+        );
+      }
+    }
+    if (typeof slide.audioVizSmoothing === 'number' && Number.isInteger(slide.audioVizSmoothing) && slide.audioVizSmoothing > 0) {
+      warn(
+        'PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS',
+        child(p, 'audioVizSmoothing'),
+        'audioVizSmoothing is in seconds (range 0-0.18, default 0.04); desktop UI displays milliseconds (0-180ms). An integer > 0 looks like a millisecond value.',
+      );
+    }
 
     if (type === 'image') {
       checkLocalAsset(slide.image, child(p, 'image'), `background slide #${index + 1} image`, 'warning', 'PROJECT_MISSING_ASSET');
@@ -476,14 +529,9 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
     if (!isPlainObject(background)) {
       err('PROJECT_INVALID_TYPE', 'background', `Expected an object, got ${jsonType(background)}.`);
     } else {
-      optional(background, 'image', 'background', (value, q) => checkString(value, q));
+      validateStyleFields(background, 'background', 'background');
+      warnUnknownFields(background, 'background', 'background', ['slides']);
       checkLocalAsset(background.image, 'background.image', 'background image', 'warning', 'PROJECT_MISSING_ASSET');
-      optional(background, 'blur', 'background', (value, q) => checkNumber(value, q, { min: 0 }));
-      optional(background, 'brightness', 'background', (value, q) => checkNumber(value, q, { min: 0 }));
-      optional(background, 'fit', 'background', (value, q) => checkEnum(value, q, FIT_VALUES));
-      optional(background, 'position', 'background', (value, q) => checkEnum(value, q, POSITION_VALUES));
-      optional(background, 'duration', 'background', (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-      optional(background, 'renderStartsAtZero', 'background', (value, q) => checkBoolean(value, q));
       if (has(background, 'slides')) {
         if (!Array.isArray(background.slides)) {
           err('PROJECT_INVALID_TYPE', 'background.slides', `Expected an array, got ${jsonType(background.slides)}.`);
@@ -513,29 +561,32 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
     if (!isPlainObject(layout)) {
       err('PROJECT_INVALID_TYPE', 'chatLayout', `Expected an object, got ${jsonType(layout)}.`);
     } else {
-      for (const key of ['paddingTop', 'paddingBottom', 'paddingX', 'paddingLeft', 'paddingRight', 'animationDuration', 'compactSpacing', 'topFadeHeight']) {
-        optional(layout, key, 'chatLayout', (value, q) => checkNumber(value, q, { min: 0 }));
-      }
-      for (const key of ['bubbleScale', 'bubbleLineHeight', 'avatarSize', 'speakerNameSize', 'timestampSize']) {
-        optional(layout, key, 'chatLayout', (value, q) => checkNumber(value, q, { exclusiveMin: 0 }));
-      }
-      optional(layout, 'bubbleMaxWidthPercent', 'chatLayout', (value, q) =>
-        checkNumber(value, q, { min: BUBBLE_MAX_WIDTH_PERCENT.min, max: BUBBLE_MAX_WIDTH_PERCENT.max }));
-      optional(layout, 'maxVisibleBubbles', 'chatLayout', (value, q) => checkNumber(value, q, { integer: true, min: 1 }));
-      optional(layout, 'trackCount', 'chatLayout', (value, q) => checkNumber(value, q, { integer: true, min: 1 }));
-      optional(layout, 'timestampFontFamily', 'chatLayout', (value, q) => checkString(value, q));
-      optional(layout, 'timestampColor', 'chatLayout', (value, q) => checkColor(value, q));
-      optional(layout, 'animationStyle', 'chatLayout', (value, q) => checkEnum(value, q, ANIMATION_STYLES));
-      for (const key of [
-        'topFadeEnabled', 'showAvatar', 'showSpeakerName', 'showTimestamp', 'interruptionEnabled',
-        'showMeta', 'compactMode', 'independentTracksEnabled',
-      ]) {
-        optional(layout, key, 'chatLayout', (value, q) => checkBoolean(value, q));
+      validateStyleFields(layout, 'layout', 'chatLayout');
+      warnUnknownFields(layout, 'layout', 'chatLayout');
+      if (layout.showMeta === false && layout.showSpeakerName !== false && layout.showTimestamp !== false) {
+        warn(
+          'PROJECT_STYLE_FIELD_NO_EFFECT',
+          'chatLayout.showMeta',
+          'showMeta is only a fallback when showSpeakerName/showTimestamp are missing; both default to true, so setting showMeta:false alone has no effect. Set showSpeakerName:false and/or showTimestamp:false instead.',
+        );
       }
     }
   }
 
   // ---- speakers ----
+  const knownPresetNames = new Set<string>([...BUILTIN_PRESET_NAMES]);
+  if (isPlainObject(parsed.ui)) {
+    for (const mapKey of ['presets', 'annotationPresets']) {
+      if (isPlainObject(parsed.ui[mapKey])) {
+        for (const name of Object.keys(parsed.ui[mapKey])) knownPresetNames.add(name);
+      }
+    }
+  }
+  const annotationOnlyStyleKeys = [
+    'annotationBorderRadius', 'maxWidth', 'annotationPosition', 'annotationAlign',
+    'annotationTextAlign', 'annotationMarginX', 'annotationFollowGlobalPadding', 'animationStyle',
+  ] as const;
+
   const speakerKeys = new Set<string>();
   const speakersValue = required(parsed, 'speakers', '');
   if (speakersValue !== undefined) {
@@ -552,57 +603,66 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
           err('PROJECT_INVALID_TYPE', p, `Expected an object, got ${jsonType(speakerValue)}.`);
           continue;
         }
-        optional(speakerValue, 'name', p, (value, q) => checkString(value, q));
-        optional(speakerValue, 'avatar', p, (value, q) => checkString(value, q));
+        validateStyleFields(speakerValue, 'speaker', p, { skip: new Set(['style']) });
+        warnUnknownFields(speakerValue, 'speaker', p, ['style']);
         checkLocalAsset(speakerValue.avatar, child(p, 'avatar'), `speaker "${speakerId}" avatar`, 'warning', 'PROJECT_MISSING_ASSET');
-        optional(speakerValue, 'showAvatar', p, (value, q) => checkBoolean(value, q));
-        optional(speakerValue, 'side', p, (value, q) => checkEnum(value, q, SIDE_VALUES));
-        optional(speakerValue, 'type', p, (value, q) => checkEnum(value, q, SPEAKER_TYPES));
-        optional(speakerValue, 'theme', p, (value, q) => checkEnum(value, q, SPEAKER_THEMES));
-        optional(speakerValue, 'preset', p, (value, q) => checkString(value, q));
-        optional(speakerValue, 'lockPreset', p, (value, q) => checkBoolean(value, q));
+
+        const isAnnotation = speakerValue.type === 'annotation';
+        const presetName = typeof speakerValue.preset === 'string' ? speakerValue.preset.trim() : '';
+        const presetKnown = Boolean(presetName && knownPresetNames.has(presetName));
+        if (has(speakerValue, 'theme')) {
+          warn(
+            'PROJECT_STYLE_FIELD_NO_EFFECT',
+            child(p, 'theme'),
+            'speakers.<id>.theme is a legacy fallback field shadowed by DEFAULT_BUBBLE_STYLE; it has no rendering effect.',
+          );
+        }
+        if (presetName && !presetKnown) {
+          warn(
+            'PROJECT_STYLE_FIELD_NO_EFFECT',
+            child(p, 'preset'),
+            `Preset "${presetName}" is not a built-in preset and not defined in ui.presets/ui.annotationPresets; rendering uses the concrete speaker style only. Apply a preset with "pomchat style preset apply".`,
+          );
+        }
+        if (speakerValue.lockPreset === true && !presetKnown) {
+          warn(
+            'PROJECT_STYLE_FIELD_NO_EFFECT',
+            child(p, 'lockPreset'),
+            'lockPreset only locks desktop UI editing and does not affect rendering; no resolvable preset is referenced.',
+          );
+        }
+
         if (has(speakerValue, 'style')) {
           const style = speakerValue.style;
           const sp = child(p, 'style');
           if (!isPlainObject(style)) {
             err('PROJECT_INVALID_TYPE', sp, `Expected an object, got ${jsonType(style)}.`);
           } else {
-            for (const key of ['bgColor', 'textColor', 'nameColor', 'nameStrokeColor', 'borderColor', 'avatarBorderColor']) {
-              optional(style, key, sp, (value, q) => checkColor(value, q));
+            validateStyleFields(style, 'style', sp);
+            warnUnknownFields(style, 'style', sp);
+            if (has(style, 'scale')) {
+              warn(
+                'PROJECT_STYLE_FIELD_NO_EFFECT',
+                child(sp, 'scale'),
+                'speaker.style.scale is a reserved field that neither the renderer nor the desktop UI reads; setting it has no effect.',
+              );
             }
-            const styleNumbers: Array<[string, { min?: number; max?: number; exclusiveMin?: number; integer?: boolean }]> = [
-              ['nameStrokeWidth', { min: 0 }],
-              ['borderRadius', { min: 0 }],
-              ['opacity', { min: 0, max: 1 }],
-              ['borderWidth', { min: 0 }],
-              ['avatarBorderWidth', { min: 0 }],
-              ['borderOpacity', { min: 0, max: 1 }],
-              ['margin', { min: 0 }],
-              ['paddingX', { min: 0 }],
-              ['paddingY', { min: 0 }],
-              ['annotationBorderRadius', { min: 0 }],
-              ['shadowSize', { min: 0 }],
-              ['fontSize', { exclusiveMin: 0 }],
-              ['scale', { exclusiveMin: 0 }],
-              ['maxWidth', { exclusiveMin: 0 }],
-              ['trackIndex', { integer: true, min: 1 }],
-              ['trackPaddingLeft', { min: 0 }],
-              ['trackPaddingRight', { min: 0 }],
-              ['annotationMarginX', {}],
-            ];
-            for (const [key, constraints] of styleNumbers) {
-              optional(style, key, sp, (value, q) => checkNumber(value, q, constraints));
+            if (!isAnnotation) {
+              for (const key of annotationOnlyStyleKeys) {
+                if (!has(style, key)) continue;
+                warn(
+                  'PROJECT_STYLE_FIELD_LIMITED_SCOPE',
+                  child(sp, key),
+                  `speaker.style.${key} only affects annotation speakers (type="annotation"); normal speakers ignore it. Use chatLayout fields for normal bubbles (e.g. bubbleMaxWidthPercent / animationStyle / compactSpacing).`,
+                );
+              }
+            } else if (speakerId !== 'ANNOTATION' && has(style, 'annotationFollowGlobalPadding')) {
+              warn(
+                'PROJECT_STYLE_FIELD_LIMITED_SCOPE',
+                child(sp, 'annotationFollowGlobalPadding'),
+                'annotationFollowGlobalPadding is only read from speakers.ANNOTATION; custom annotation speaker ids ignore it.',
+              );
             }
-            for (const key of ['fontFamily', 'fontWeight', 'nameFontFamily', 'nameFontWeight']) {
-              optional(style, key, sp, (value, q) => checkString(value, q));
-            }
-            for (const key of ['annotationFollowGlobalPadding', 'bubbleShadow', 'textShadow']) {
-              optional(style, key, sp, (value, q) => checkBoolean(value, q));
-            }
-            optional(style, 'annotationPosition', sp, (value, q) => checkEnum(value, q, ['top', 'bottom'] as const));
-            optional(style, 'annotationAlign', sp, (value, q) => checkEnum(value, q, TEXT_ALIGNS));
-            optional(style, 'annotationTextAlign', sp, (value, q) => checkEnum(value, q, TEXT_ALIGNS));
-            optional(style, 'animationStyle', sp, (value, q) => checkEnum(value, q, ANIMATION_STYLES));
           }
         }
       }
@@ -714,23 +774,99 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
         err('PROJECT_INVALID_TYPE', p, `Expected an object, got ${jsonType(preset)}.`);
         continue;
       }
-      optional(preset, 'id', p, (value, q) => checkString(value, q));
-      optional(preset, 'name', p, (value, q) => checkString(value, q));
-      optional(preset, 'family', p, (value, q) => checkString(value, q));
-      optional(preset, 'weight', p, (value, q) => checkString(value, q));
-      optional(preset, 'style', p, (value, q) => checkEnum(value, q, FONT_STYLES));
+      validateStyleFields(preset, 'font', p, { skip: new Set(['filePath']) });
+      warnUnknownFields(preset, 'font', p);
       const filePath = requiredString(preset, 'filePath', p, { allowEmpty: false });
       if (filePath !== undefined) {
         checkLocalAsset(filePath, child(p, 'filePath'), `font preset "${key}" file`, 'warning', 'PROJECT_MISSING_ASSET');
       }
+      const family = preset.family;
+      if (family === undefined || (typeof family === 'string' && !family.trim())) {
+        // Avoid stacking this on top of PROJECT_MISSING_ASSET for a missing local file:
+        // only warn when the referenced font exists (or is remote) and family is actually missing.
+        let fontAvailable = false;
+        if (typeof preset.filePath === 'string' && preset.filePath.trim()) {
+          const trimmed = preset.filePath.trim();
+          if (isRemotePath(trimmed) || /^www\./i.test(trimmed)) {
+            fontAvailable = true;
+          } else {
+            const resolved = resolveProjectResourcePath(projectDir, trimmed);
+            fontAvailable = Boolean(resolved && fs.existsSync(resolved));
+          }
+        }
+        if (fontAvailable) {
+          const derived = deriveFontPresetFamily(key);
+          warn(
+            'PROJECT_FONT_FAMILY_MISSING',
+            child(p, 'family'),
+            `Font preset "${key}" is missing "family"; it will be loaded as "${derived}". Reference it from style.fontFamily as "${derived}", sans-serif.`,
+          );
+        }
+      }
     }
   };
+
+  const validatePresetCollection = (map: unknown, base: string) => {
+    if (!isPlainObject(map)) {
+      err('PROJECT_INVALID_TYPE', base, `Expected an object mapping preset names to preset payloads, got ${jsonType(map)}.`);
+      return;
+    }
+    for (const [key, preset] of Object.entries(map)) {
+      const p = `${base}.${key}`;
+      if (!isPlainObject(preset)) {
+        err('PROJECT_INVALID_TYPE', p, `Expected an object, got ${jsonType(preset)}.`);
+        continue;
+      }
+      if (has(preset, 'style')) {
+        if (!isPlainObject(preset.style)) {
+          err('PROJECT_INVALID_TYPE', child(p, 'style'), `Expected an object, got ${jsonType(preset.style)}.`);
+        } else {
+          validateStyleFields(preset.style, 'style', child(p, 'style'));
+          warnUnknownFields(preset.style, 'style', child(p, 'style'));
+        }
+        optional(preset, 'avatar', p, (value, q) => checkString(value, q));
+        optional(preset, 'side', p, (value, q) => checkEnum(value, q, ['left', 'right', 'center'] as const));
+        optional(preset, 'name', p, (value, q) => checkString(value, q));
+      } else {
+        // Desktop normalizePresetPayload accepts a bare style object.
+        validateStyleFields(preset, 'style', p);
+        warnUnknownFields(preset, 'style', p);
+      }
+    }
+  };
+
+  const UI_ONLY_KEYS = [
+    'isDarkMode', 'themeColor', 'secondaryThemeColor', 'autoSaveProject', 'projectAssetsCacheEnabled',
+    'proxy', 'settingsPosition', 'uiFontScale', 'audioVolume', 'waveformZoomLevel',
+    'exportFilenameEditorMode', 'exportPreferences', 'subtitlePanelCompactMode', 'recentProject', 'recentProjects',
+    'playbackPositions', 'bubbleSnapshotBackgroundMode', 'bubbleSnapshotBackgroundColor',
+    'bubbleSnapshotCustomBackgroundImage', 'bubbleSnapshotBackgroundImageSizing', 'bubbleSnapshotTileAlign',
+    'bubbleSnapshotBackgroundBlur', 'bubbleSnapshotBackgroundBrightness', 'bubbleSnapshotSidePadding',
+    'bubbleSnapshotBubbleWidthPercent', 'bubbleSnapshotExportScale',
+  ];
+
   optional(parsed, 'fontPresets', '', (value, p) => validateFontPresetMap(value, p));
   if (has(parsed, 'ui')) {
     if (!isPlainObject(parsed.ui)) {
       err('PROJECT_INVALID_TYPE', 'ui', `Expected an object, got ${jsonType(parsed.ui)}.`);
-    } else if (has(parsed.ui, 'fontPresets')) {
-      validateFontPresetMap(parsed.ui.fontPresets, 'ui.fontPresets');
+    } else {
+      if (has(parsed.ui, 'fontPresets')) {
+        validateFontPresetMap(parsed.ui.fontPresets, 'ui.fontPresets');
+      }
+      if (has(parsed.ui, 'presets')) {
+        validatePresetCollection(parsed.ui.presets, 'ui.presets');
+      }
+      if (has(parsed.ui, 'annotationPresets')) {
+        validatePresetCollection(parsed.ui.annotationPresets, 'ui.annotationPresets');
+      }
+      for (const key of UI_ONLY_KEYS) {
+        if (!has(parsed.ui, key)) continue;
+        warn(
+          'PROJECT_UI_ONLY_FIELD',
+          `ui.${key}`,
+          `ui.${key} is a desktop UI-only / local preference field and does not affect video rendering (and is normally stripped when the desktop saves a .pomchat).`,
+        );
+      }
     }
   }
 

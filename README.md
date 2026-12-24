@@ -7,7 +7,9 @@ MP4 / MOV（ProRes 4444 alpha）/ WebM（VP8 alpha）或 PNG 静帧。**不依�
 
 - 开发/架构/约定/已知坑/决策索引：[`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md)
 - 面向 AI agent 的浓缩指南：[`docs/AGENT_GUIDE.md`](./docs/AGENT_GUIDE.md)
+- 样式字段/默认值/范围/配方参考（自动生成）：[`docs/STYLE_REFERENCE.md`](./docs/STYLE_REFERENCE.md)
 - CLI / Schema / 错误码完整契约：[`docs/decisions/07-agent-cli-schema.md`](./docs/decisions/07-agent-cli-schema.md)
+- 样式命令与目录契约：[`docs/decisions/10-style-control.md`](./docs/decisions/10-style-control.md)
 
 ## 环境与安装
 
@@ -35,6 +37,13 @@ npm link
 | `validate <project>` | 纯静态校验，一次收集全部 errors/warnings | 否 | `--json` |
 | `info <project>` | 工程摘要（时长/帧数/字幕/说话人/图层/导出字段） | 否 | `--json` |
 | `schema` | 输出自包含 JSON Schema（draft 2020-12） | 否 | `--out <file>` `--json` |
+| `style list [<project>]` | 样式目录（131 字段 + 7 Markdown 语法）；传工程展开 explicit/value/default/effective/source | 否 | `--domain` `--speaker` `--slide` `--json` |
+| `style get <project> <path>` | 查询单个样式字段（默认/显式/生效值） | 否 | `--effective` `--json` |
+| `style set <project> <path> <value>` | 安全逐项设置（写前校验、原子替换、保留格式/未知字段） | 否 | `--dry-run` `--json` |
+| `style set-batch <project>` | 原子批量设置多字段（路径映射或嵌套 patch） | 否 | `--json-patch` `--dry-run` `--json` |
+| `style reset <project> <path>` | 删除显式值回落默认 | 否 | `--json` |
+| `style preset list|show <name>|apply` | 发现/查看/应用内置或项目预设（写展开后的具体样式值） | 否 | `--speaker` `--annotation` `--no-lock` `--with-layout` `--json` |
+| `style preset save|export|import` | 预设保存到 `ui.presets` / 与桌面 `{speakers,annotations}` 格式互转 | 否 | `-o <file>` `--speaker` `--annotation` `--json` |
 | `doctor` | 环境体检（版本、ffmpeg/ffprobe、浏览器） | 仅 `--ensure-browser` 可能下载浏览器 | `--ensure-browser` `--json` |
 | `render <project> -o <out>` | 渲染视频（MP4 / MOV alpha / WebM alpha） | 是（首次自动下载浏览器） | `--range` `--quality` `--hardware` `--concurrency` `--json` |
 | `still <project> -o <out>` | 渲染单帧 PNG（始终不透明） | 是 | `--time` 或 `--frame`、`--range`、`--json` |
@@ -61,14 +70,22 @@ npm link
 | `--offset <sec>` | `import-subs` `from-subs` | 整体平移字幕时间（可负；平移后 start<0 夹到 0 并 warning，end<=0 丢弃） |
 | `--tail <sec>` | `import-subs` `from-subs` | LRC 最后一条持续秒数（默认 3，必须 > 0；ASS/SRT 忽略） |
 | `--out <file>` | `schema` | 写 Schema 文件（自动建父目录）；失败报 `CLI_OUTPUT_WRITE_FAILED`（退出 1） |
+| `--domain <name>` | `style list` | `speaker\|style\|layout\|background\|slide\|font\|markdown\|all`（默认 `all`） |
+| `--slide <index>` | `style list` | 过滤 `background.slides[index]`（0 起；需传工程） |
+| `--effective` | `style get` | `value` 返回生效值（默认合并后），另附 `explicitValue` |
+| `--dry-run` | `style set` `style set-batch` | 校验并返回 `changed/dryRun/valid/...`，不写文件 |
+| `--json-patch <json>` | `style set-batch` | 路径映射 `{"path":value}` 或嵌套片段 `{"chatLayout":{...}}`；全成或全不成 |
+| `--annotation` | `style preset apply/save` | 目标为 `speakers.ANNOTATION`（apply 不存在时创建） |
+| `--no-lock` | `style preset apply` | 不写 `lockPreset:true`（默认写 true） |
+| `--with-layout` | `style preset apply` | 同时应用预设建议的 `chatLayout` 键值（默认不动布局） |
 | `--ensure-browser` | `doctor` | 缺失时下载 Remotion 托管 Chrome Headless Shell |
 | `--json` | 全部 | stdout 只输出单个 JSON 对象；可放在子命令前、后或中间 |
 
 ## 给 AI agent 的 quickstart
 
-推荐闭环：**`schema` → 写/改 `.pomchat` → `validate --json` 修到 `valid:true` → `info --json` →
-`still --frame` 抽帧 → `render --json`**。更细的字段与排错说明见
-[`docs/AGENT_GUIDE.md`](./docs/AGENT_GUIDE.md)。
+推荐闭环：**`schema` → 写/改 `.pomchat`（或 `style list/get` → `style set` / `style preset apply`）→
+`validate --json` 修到 `valid:true` → `info --json` → `still --frame` 抽帧 → `render --json`**。更细的字段与排错说明见
+[`docs/AGENT_GUIDE.md`](./docs/AGENT_GUIDE.md)，样式字段全集/默认/配方见 [`docs/STYLE_REFERENCE.md`](./docs/STYLE_REFERENCE.md)。
 
 ```bash
 # 1) 输出格式说明（stdout 是纯 JSON Schema，可直接重定向）
@@ -78,7 +95,10 @@ node bin/pomchat.mjs schema > pomchat.schema.json
 node bin/pomchat.mjs init my-video --name "My Video" --audio examples/demo/assets/demo-audio.m4a --json
 
 # 3) 编辑 my-video/project.pomchat（speakers / content / background / exportRange / audioPath）
-#    或直接按 pomchat.schema.json 生成工程 JSON
+#    或直接按 pomchat.schema.json 生成工程 JSON；样式建议用 style 命令安全调整：
+node bin/pomchat.mjs style list my-video/project.pomchat --domain style --json
+node bin/pomchat.mjs style preset apply my-video/project.pomchat dark-glass --speaker A --with-layout --json
+node bin/pomchat.mjs style set my-video/project.pomchat speakers.B.style.bgColor "#f8fafc" --json
 
 # 4) 静态校验（不启动浏览器）；按 errors[].path / message 修到 valid=true
 node bin/pomchat.mjs validate my-video/project.pomchat --json
@@ -181,7 +201,11 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   （CLI 缺 `-o` 是 `CLI_USAGE` 退出 2）。字幕相关：`SUBS_NOT_FOUND` / `SUBS_INVALID_FORMAT` / `SUBS_EMPTY` /
   `CLI_CONTENT_EXISTS`（`import-subs` 未 `--replace`）、`PROJECT_SUBTITLE_FILE_PRESENT`（warning）、
   `SUBS_CONTENT_BEYOND_EXPORT_RANGE` / `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_SKIPPED_*` / `SUBS_TIME_CLAMPED`
-  （warning）。
+  （warning）。样式相关：`STYLE_UNKNOWN_FIELD`（附 `error.didYouMean`）/ `STYLE_INVALID_PATH` /
+  `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` / `STYLE_INVALID_TARGET` / `STYLE_PRESET_FILE_INVALID` /
+  `STYLE_INVALID_PRESET_NAME`（exit 1）；warning `PROJECT_UNKNOWN_STYLE_FIELD`（已知样式命名空间未知键 +
+  didYouMean）、`PROJECT_FONT_FAMILY_MISSING`、`PROJECT_STYLE_FIELD_NO_EFFECT`、
+  `PROJECT_STYLE_FIELD_LIMITED_SCOPE`、`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS`、`PROJECT_UI_ONLY_FIELD`。
 - **资源路径**：`audioPath`、`background.image`、`background.slides[].image`、`speakers.*.avatar`、
   `fontPresets.*.filePath` 以及 `content[].text` 中的 Markdown 图片相对路径，一律相对 `.pomchat` 所在目录
   解析；也接受绝对路径、`file://`、`http(s)://`、`data:`（`blob:` 不支持）。**移动工程要连同资源一起移动**。
@@ -222,9 +246,21 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   `--audio` 源缺失 → `PROJECT_NOT_FOUND`。JSON 含 `project`、`projectPath`、`title`、`subtitle`、`format`、
   `audio:{path,source,copied}|null`、`created`、`imported`、`speakers`、`speakersAdded`、`durationSeconds`、
   `exportRange`、`valid`、`errors`、`warnings`、`summary`、`nextSteps`。
+- **`style ...`**：样式目录/查询/原子修改/重置/预设命令，契约见决策 10 与 `STYLE_REFERENCE.md`。目录 131 字段
+  （speaker 8、speaker.style 35、chatLayout 27、background 7、slides 48、fontPresets 6）+ 7 条 Markdown 内联语法。
+  `style set/set-batch` 写前按 validate 规则校验，失败不写；原子替换并保留格式/未知字段/BOM；支持字符串裸值与
+  非字符串 JSON 字面量、负数位置参数；未知字段给 `STYLE_UNKNOWN_FIELD` + `didYouMean`，父对象不存在给
+  `STYLE_INVALID_PATH`（不凭空创建 speaker/slide/fontPreset）。无效果/限作用域字段写入时返回 warning 但允许写。
+  内置预设 6 套：`default` / `default-light` / `dark-glass` / `neon` / `minimal-mono` / `top-annotation`；
+  `apply` 写展开后的具体样式键值 + `preset`/`lockPreset`（`--no-lock` 关闭），`--with-layout` 才应用建议布局；
+  `save/export/import` 兼容桌面 `{speakers,annotations}` 与 `ui.presets`/`ui.annotationPresets` 格式（重名加 ` (2)`）。
+  **不包含**：气泡长图 snapshot（`ui.bubbleSnapshot*`）、ASS 样式自动映射/反向导出。
 - **`validate <project>`**：纯静态（不启动浏览器、不 bundle、不渲染、不联网、不下载头像）。校验必填字段/
   类型/枚举/数值范围/时间倒挂（`end <= start`，含 `exportRange`、content、slides）/未知 speaker（隐式
-  `ANNOTATION` 除外）/颜色/本地资源存在性；一次收集全部问题。输出
+  `ANNOTATION` 除外）/颜色/本地资源存在性；一次收集全部问题。还检查样式命名空间未知键 warning（带
+  didYouMean）、字体 `family` 缺失 warning（`PROJECT_FONT_FAMILY_MISSING`，本地字体也缺失时只报缺失资源）、
+  no-op/限作用域字段 warning、`ui.themeColor` 等 UI-only warning、`ui.presets`/`ui.annotationPresets` 结构。
+  输出
   `{ok,command:"validate",project,valid,errors:[{code,path,message}],warnings,summary}`；无 error（可带
   warning）退出 0，有 error 退出 1，用法错误退出 2。坏文件/非法 JSON/顶层非对象也是该报告形状（`errors[0]`
   为 `PROJECT_*` 码）。
@@ -283,16 +319,20 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
 验证脚本（耗时为本机 Windows x64 / Node 24.22.1 参考值，随 CPU 与缓存变化；多数脚本含真实渲染）：
 
 ```bash
-npm test              # CLI 契约测试（35 项，scripts/test-cli.mjs，约 34s；含字幕导入/from-subs 真渲染；先 npm run build）
+npm test              # CLI 契约测试（scripts/test-cli.mjs 35 项 + scripts/test-style.mjs 18 项；含真渲染；先 npm run build）
+npm run test:style    # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、修复点）
 npm run smoke         # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
+npm run smoke:style   # 样式帧差证据：5 域 style set + still md5、注释默认、renderStartsAtZero、短 render（约 45s）
 npm run smoke:parity  # 上游能力回归（5 个样例 + mov-alpha/webm-alpha + 单/双段一致性，约 50s）
 npm run smoke:cancel  # 核心取消 API（预取消/渲染中/静帧/并行/取消后再渲染）
 npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约 46s，清空重建 .tmp/qa/acceptance）
+npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 build）
 ```
 
-> 现有实测记录（2026-12-24）：`npm test` 35/35 通过（字幕导入/from-subs 加入后新增 7 项，含一次真实
-> `still` + 0.4s 短 `render`）；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；`npm run smoke:parity` 5 个样例 +
-> alpha + 单双段一致性全部通过。`render` 耗时引用实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
+> 现有实测记录（2026-12-24）：`npm test` 35+18 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
+> `npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过；`npm run smoke:style` 约 45s，11 张
+> still 帧 + 1 个短 MP4（5 个域帧 md5 均变化、注释默认一致、renderStartsAtZero 帧不同）。`render` 耗时引用
+> 实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
 
 ## 环境变量与缓存
 

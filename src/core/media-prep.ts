@@ -285,7 +285,7 @@ export const prepareInputProps = (config: any, mediaServer: LocalMediaServer, bi
       duration: normalizedBackground.trimmedToExportRange
         ? normalizedBackground.duration
         : config.background?.duration,
-      renderStartsAtZero: normalizedBackground.trimmedToExportRange,
+      renderStartsAtZero: normalizedBackground.trimmedToExportRange || config.background?.renderStartsAtZero === true,
       slides: Array.isArray(config.background?.slides)
         ? config.background.slides.map((slide: any) => ({
             ...slide,

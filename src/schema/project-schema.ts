@@ -1,28 +1,19 @@
 // Self-contained JSON Schema (draft 2020-12) for PomChat `.pomchat` projects.
-// Generated in code so that enums/limits stay aligned with the validator and the composition.
+// Style fields/defaults/descriptions are generated from src/schema/style-catalog.ts
+// (single source of truth shared with validate.ts and the `pomchat style` commands).
 import {
-  ANIMATION_STYLES,
-  AUDIO_VIZ_DEFAULTS,
-  AUDIO_VIZ_LIMITS,
-  BUBBLE_MAX_WIDTH_PERCENT,
   COLOR_PATTERN,
-  DEFAULT_BUBBLE_STYLE,
-  DEFAULT_CHAT_LAYOUT,
   DIMENSION_MIN,
   EXPORT_FORMATS,
   EXPORT_HARDWARE_VALUES,
   EXPORT_QUALITIES,
-  FIT_VALUES,
-  FONT_STYLES,
-  POSITION_VALUES,
   SCHEMA_VERSION,
-  SIDE_VALUES,
-  SLIDE_LAYERS,
-  SLIDE_TYPES,
-  SPEAKER_THEMES,
-  SPEAKER_TYPES,
-  TEXT_ALIGNS,
 } from './constants';
+import {
+  STYLE_FIELDS_BY_DOMAIN,
+  type StyleField,
+  type StyleDomain,
+} from './style-catalog';
 
 const color = () => ({
   type: 'string',
@@ -32,18 +23,84 @@ const color = () => ({
     'or a lowercase common CSS named color (black, white, red, green, blue, transparent, …). Arbitrary names and malformed rgb() are rejected.',
 });
 
-export const buildProjectSchema = () => {
-  const bubbleDefaults = DEFAULT_BUBBLE_STYLE;
-  const layoutDefaults = DEFAULT_CHAT_LAYOUT;
+const schemaForField = (entry: StyleField) => {
+  const description = entry.defaultNote
+    ? `${entry.description}（${entry.defaultNote}）`
+    : entry.description;
+  const addDefault = (node: Record<string, unknown>) => {
+    if (entry.default !== null && entry.default !== undefined) {
+      node.default = Array.isArray(entry.default) ? [...entry.default] : entry.default;
+    }
+    return node;
+  };
+  switch (entry.type) {
+    case 'enum':
+      return addDefault({
+        type: 'string',
+        enum: [...(entry.enum || [])],
+        description,
+      });
+    case 'color':
+      return addDefault({ ...color(), description });
+    case 'colorArray':
+      return addDefault({
+        type: 'array',
+        items: color(),
+        minItems: entry.minItems,
+        maxItems: entry.maxItems,
+        description,
+      });
+    case 'number':
+      return addDefault({
+        type: 'number',
+        ...(entry.min !== undefined ? { minimum: entry.min } : {}),
+        ...(entry.max !== undefined ? { maximum: entry.max } : {}),
+        ...(entry.exclusiveMin !== undefined ? { exclusiveMinimum: entry.exclusiveMin } : {}),
+        description,
+      });
+    case 'integer':
+      return addDefault({
+        type: 'integer',
+        ...(entry.min !== undefined ? { minimum: entry.min } : {}),
+        ...(entry.max !== undefined ? { maximum: entry.max } : {}),
+        ...(entry.exclusiveMin !== undefined ? { exclusiveMinimum: entry.exclusiveMin } : {}),
+        description,
+      });
+    case 'boolean':
+      return addDefault({ type: 'boolean', description });
+    case 'string':
+    default:
+      return addDefault({ type: 'string', description });
+  }
+};
 
+const propertiesForDomain = (domain: StyleDomain) =>
+  Object.fromEntries(STYLE_FIELDS_BY_DOMAIN[domain].map((entry) => [entry.key, schemaForField(entry)]));
+
+const presetPayloadSchema = () => ({
+  type: 'object',
+  description:
+    'Desktop-compatible speaker/annotation preset payload: { style: SpeakerStyle, avatar?: string, side?: "left"|"right"|"center", name?: string }. ' +
+    'A bare style object (without a "style" key) is also accepted by desktop import and normalized to { style: <object>, avatar: "", side: "left" }.',
+  properties: {
+    style: { type: 'object', additionalProperties: true, description: 'SpeakerStyle overrides (same fields as speakers.<id>.style).' },
+    avatar: { type: 'string' },
+    side: { type: 'string', enum: ['left', 'right', 'center'] },
+    name: { type: 'string' },
+  },
+  additionalProperties: true,
+});
+
+export const buildProjectSchema = () => {
   const schema = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: `urn:pomchat:schema:project:${SCHEMA_VERSION}`,
     title: 'PomChat project (.pomchat)',
     description:
       'Project document consumed by pomchat-cli render/still. Compatible with upstream PomChat exports; ' +
-      'unknown extra fields are preserved. Required fields are the ones the renderer needs (missing fps/dimensions/exportRange ' +
-      'fail static validation; speakers and content must be present, possibly empty).',
+      'unknown extra fields are preserved (validate emits warnings for unknown keys in known style namespaces). ' +
+      'Required fields are the ones the renderer needs (missing fps/dimensions/exportRange fail static validation; ' +
+      'speakers and content must be present, possibly empty).',
     type: 'object',
     required: ['fps', 'dimensions', 'exportRange', 'speakers', 'content'],
     additionalProperties: true,
@@ -79,9 +136,14 @@ export const buildProjectSchema = () => {
       fontPresets: { $ref: '#/$defs/fontPresetMap' },
       ui: {
         type: 'object',
-        description: 'Upstream UI state (usually stripped on save). Only ui.fontPresets is read as a legacy font-preset source.',
+        description:
+          'Upstream UI state (usually stripped on save). ui.fontPresets is read as a legacy font-preset source; ' +
+          'ui.presets / ui.annotationPresets are desktop-compatible preset collections; other ui.* keys (themeColor, ' +
+          'secondaryThemeColor, isDarkMode, uiFontScale, bubbleSnapshot*) are UI-only and do not affect video rendering.',
         properties: {
           fontPresets: { $ref: '#/$defs/fontPresetMap' },
+          presets: { type: 'object', additionalProperties: presetPayloadSchema() },
+          annotationPresets: { type: 'object', additionalProperties: presetPayloadSchema() },
         },
         additionalProperties: true,
       },
@@ -121,7 +183,7 @@ export const buildProjectSchema = () => {
           end: { type: 'number', exclusiveMinimum: 0, description: 'Composition time in seconds; must be greater than start.' },
           speaker: { type: 'string', minLength: 1, pattern: '\\S', description: 'Key in speakers (or "ANNOTATION" when the project has a non-annotation speaker). Must contain a non-whitespace character.' },
           type: { const: 'text', default: 'text' },
-          text: { type: 'string', description: 'Bubble text; supports upstream markdown subset. Local markdown image paths that do not exist are reported by validate as PROJECT_MISSING_ASSET warnings.' },
+          text: { type: 'string', description: 'Bubble text; supports upstream markdown subset (see `pomchat style list --domain markdown`) and ASS inline overrides. Local markdown image paths that do not exist are reported by validate as PROJECT_MISSING_ASSET warnings.' },
           visible: { type: 'boolean', default: true },
           clearBubblesBefore: { type: 'boolean', default: false },
         },
@@ -135,107 +197,26 @@ export const buildProjectSchema = () => {
         type: 'object',
         additionalProperties: true,
         properties: {
-          name: { type: 'string' },
-          avatar: { type: 'string', description: 'Image/GIF/video path or URL; missing local files are warnings and fall back to the placeholder.' },
-          showAvatar: { type: 'boolean', default: true },
-          side: { type: 'string', enum: [...SIDE_VALUES], default: 'left' },
-          type: { type: 'string', enum: [...SPEAKER_TYPES], default: 'speaker' },
-          theme: { type: 'string', enum: [...SPEAKER_THEMES] },
-          preset: { type: 'string' },
-          lockPreset: { type: 'boolean' },
+          ...propertiesForDomain('speaker'),
           style: { $ref: '#/$defs/speakerStyle' },
         },
       },
       speakerStyle: {
         type: 'object',
         additionalProperties: true,
-        properties: {
-          bgColor: { ...color(), default: bubbleDefaults.bgColor },
-          textColor: { ...color(), default: bubbleDefaults.textColor },
-          nameColor: { ...color(), default: bubbleDefaults.nameColor },
-          nameStrokeWidth: { type: 'number', minimum: 0, default: bubbleDefaults.nameStrokeWidth },
-          nameStrokeColor: { ...color(), default: bubbleDefaults.nameStrokeColor },
-          borderRadius: { type: 'number', minimum: 0, default: bubbleDefaults.borderRadius },
-          opacity: { type: 'number', minimum: 0, maximum: 1, default: bubbleDefaults.opacity },
-          borderWidth: { type: 'number', minimum: 0, default: bubbleDefaults.borderWidth },
-          avatarBorderColor: { ...color(), default: bubbleDefaults.avatarBorderColor },
-          avatarBorderWidth: { type: 'number', minimum: 0, default: bubbleDefaults.avatarBorderWidth },
-          borderColor: { ...color(), default: bubbleDefaults.borderColor },
-          borderOpacity: { type: 'number', minimum: 0, maximum: 1, default: bubbleDefaults.borderOpacity },
-          margin: { type: 'number', minimum: 0, default: bubbleDefaults.margin },
-          paddingX: { type: 'number', minimum: 0, default: bubbleDefaults.paddingX },
-          paddingY: { type: 'number', minimum: 0, default: bubbleDefaults.paddingY },
-          annotationBorderRadius: { type: 'number', minimum: 0 },
-          shadowSize: { type: 'number', minimum: 0, default: bubbleDefaults.shadowSize },
-          fontFamily: { type: 'string', default: bubbleDefaults.fontFamily },
-          fontSize: { type: 'number', exclusiveMinimum: 0, default: bubbleDefaults.fontSize },
-          fontWeight: { type: 'string', default: bubbleDefaults.fontWeight },
-          nameFontFamily: { type: 'string' },
-          nameFontWeight: { type: 'string' },
-          scale: { type: 'number', exclusiveMinimum: 0 },
-          maxWidth: { type: 'number', exclusiveMinimum: 0 },
-          trackIndex: { type: 'integer', minimum: 1, default: bubbleDefaults.trackIndex },
-          trackPaddingLeft: { type: 'number', minimum: 0, default: bubbleDefaults.trackPaddingLeft },
-          trackPaddingRight: { type: 'number', minimum: 0, default: bubbleDefaults.trackPaddingRight },
-          annotationPosition: { type: 'string', enum: ['top', 'bottom'], default: 'bottom' },
-          annotationAlign: { type: 'string', enum: [...TEXT_ALIGNS], default: 'center' },
-          annotationTextAlign: { type: 'string', enum: [...TEXT_ALIGNS], default: 'center' },
-          annotationMarginX: { type: 'number', default: 0 },
-          annotationFollowGlobalPadding: { type: 'boolean', default: true },
-          bubbleShadow: { type: 'boolean' },
-          textShadow: { type: 'boolean' },
-          animationStyle: { type: 'string', enum: [...ANIMATION_STYLES] },
-        },
+        description: 'Speaker/annotation bubble style. Annotation-only fields are noted in their descriptions; use `pomchat style list --json` for scope/affectsRender metadata.',
+        properties: propertiesForDomain('style'),
       },
       chatLayout: {
         type: 'object',
         additionalProperties: true,
-        properties: {
-          paddingTop: { type: 'number', minimum: 0, default: layoutDefaults.paddingTop },
-          topFadeEnabled: { type: 'boolean', default: false },
-          topFadeHeight: { type: 'number', minimum: 0, default: 120 },
-          paddingBottom: { type: 'number', minimum: 0, default: layoutDefaults.paddingBottom },
-          paddingX: { type: 'number', minimum: 0, default: layoutDefaults.paddingX },
-          paddingLeft: { type: 'number', minimum: 0, default: layoutDefaults.paddingLeft },
-          paddingRight: { type: 'number', minimum: 0, default: layoutDefaults.paddingRight },
-          bubbleScale: { type: 'number', exclusiveMinimum: 0, default: layoutDefaults.bubbleScale },
-          bubbleMaxWidthPercent: {
-            type: 'number',
-            minimum: BUBBLE_MAX_WIDTH_PERCENT.min,
-            maximum: BUBBLE_MAX_WIDTH_PERCENT.max,
-            default: layoutDefaults.bubbleMaxWidthPercent,
-          },
-          bubbleLineHeight: { type: 'number', exclusiveMinimum: 0, default: layoutDefaults.bubbleLineHeight },
-          avatarSize: { type: 'number', exclusiveMinimum: 0, default: layoutDefaults.avatarSize },
-          speakerNameSize: { type: 'number', exclusiveMinimum: 0, default: layoutDefaults.speakerNameSize },
-          timestampFontFamily: { type: 'string', default: layoutDefaults.timestampFontFamily },
-          timestampSize: { type: 'number', exclusiveMinimum: 0, default: layoutDefaults.timestampSize },
-          timestampColor: { ...color(), default: layoutDefaults.timestampColor },
-          animationStyle: { type: 'string', enum: [...ANIMATION_STYLES], default: layoutDefaults.animationStyle },
-          animationDuration: { type: 'number', minimum: 0, default: layoutDefaults.animationDuration },
-          maxVisibleBubbles: { type: 'integer', minimum: 1, default: layoutDefaults.maxVisibleBubbles },
-          showAvatar: { type: 'boolean', default: layoutDefaults.showAvatar },
-          showSpeakerName: { type: 'boolean', default: layoutDefaults.showSpeakerName },
-          showTimestamp: { type: 'boolean', default: layoutDefaults.showTimestamp },
-          interruptionEnabled: { type: 'boolean', default: layoutDefaults.interruptionEnabled },
-          showMeta: { type: 'boolean', default: layoutDefaults.showMeta },
-          compactMode: { type: 'boolean', default: layoutDefaults.compactMode },
-          compactSpacing: { type: 'number', minimum: 0, default: layoutDefaults.compactSpacing },
-          independentTracksEnabled: { type: 'boolean', default: layoutDefaults.independentTracksEnabled },
-          trackCount: { type: 'integer', minimum: 1, default: layoutDefaults.trackCount },
-        },
+        properties: propertiesForDomain('layout'),
       },
       background: {
         type: 'object',
         additionalProperties: true,
         properties: {
-          image: { type: 'string', default: '', description: 'Background image/GIF/video path or URL; empty = plain color.' },
-          blur: { type: 'number', minimum: 0, default: 0 },
-          brightness: { type: 'number', minimum: 0, default: 1 },
-          fit: { type: 'string', enum: [...FIT_VALUES], default: 'cover' },
-          position: { type: 'string', enum: [...POSITION_VALUES], default: 'center' },
-          duration: { type: 'number', exclusiveMinimum: 0, description: 'Background video loop duration in seconds.' },
-          renderStartsAtZero: { type: 'boolean' },
+          ...propertiesForDomain('background'),
           slides: { type: 'array', items: { $ref: '#/$defs/slide' } },
         },
       },
@@ -243,75 +224,7 @@ export const buildProjectSchema = () => {
         type: 'object',
         required: ['start', 'end'],
         additionalProperties: true,
-        properties: {
-          id: { type: 'string', description: 'Defaults to "slide-<index>".' },
-          type: { type: 'string', enum: [...SLIDE_TYPES], default: 'image' },
-          name: { type: 'string' },
-          visible: { type: 'boolean', default: true },
-          isTemplate: { type: 'boolean', default: false },
-          image: { type: 'string' },
-          text: { type: 'string' },
-          intrinsicWidth: { type: 'number', exclusiveMinimum: 0 },
-          intrinsicHeight: { type: 'number', exclusiveMinimum: 0 },
-          start: { type: 'number', minimum: 0, description: 'Composition seconds.' },
-          end: { type: 'number', exclusiveMinimum: 0, description: 'Composition seconds; must be greater than start.' },
-          fit: { type: 'string', enum: [...FIT_VALUES], default: 'cover' },
-          position: { type: 'string', enum: [...POSITION_VALUES], default: 'center' },
-          scale: { type: 'number', default: 1 },
-          offsetX: { type: 'number', default: 0 },
-          offsetY: { type: 'number', default: 0 },
-          rotation: { type: 'number', default: 0 },
-          backgroundOrder: { type: 'number', description: 'Defaults to slide index.' },
-          overlayOrder: { type: 'number', description: 'Defaults to slide index.' },
-          layer: { type: 'string', enum: [...SLIDE_LAYERS], default: 'background' },
-          inheritBackgroundFilters: { type: 'boolean', default: true },
-          animationStyle: { type: 'string', enum: [...ANIMATION_STYLES], default: 'none' },
-          animationDuration: { type: 'number', minimum: 0, default: 0 },
-          opacity: { type: 'number', minimum: 0, maximum: 1, default: 1 },
-          imageBorderColor: { ...color(), default: '#FFFFFF' },
-          imageBorderWidth: { type: 'number', minimum: 0, default: 0 },
-          imageShadowColor: { ...color(), default: '#00000066' },
-          imageShadowSize: { type: 'number', minimum: 0, default: 0 },
-          textColor: { ...color(), default: '#FFFFFF' },
-          textStrokeColor: { ...color(), default: '#000000' },
-          textStrokeWidth: { type: 'number', minimum: 0, default: 0 },
-          textShadowColor: { ...color(), default: '#00000088' },
-          textShadowSize: { type: 'number', minimum: 0, default: 0 },
-          fontFamily: { type: 'string', default: 'system-ui' },
-          fontSize: { type: 'number', exclusiveMinimum: 0, default: 96 },
-          fontWeight: { type: 'string', default: '700' },
-          textAlign: { type: 'string', enum: [...TEXT_ALIGNS], default: 'center' },
-          audioVizMode: { type: 'string', enum: ['energy', 'spectrum'], default: AUDIO_VIZ_DEFAULTS.mode },
-          audioVizColorMode: { type: 'string', enum: ['solid', 'gradient'], default: 'solid' },
-          audioVizColor: { ...color(), default: AUDIO_VIZ_DEFAULTS.color },
-          audioVizColors: {
-            type: 'array',
-            items: color(),
-            minItems: AUDIO_VIZ_LIMITS.colors.min,
-            maxItems: AUDIO_VIZ_LIMITS.colors.max,
-            default: [...AUDIO_VIZ_DEFAULTS.colors],
-          },
-          audioVizCornerStyle: { type: 'string', enum: ['rounded', 'square'], default: 'rounded' },
-          audioVizAlignment: { type: 'string', enum: ['center', 'bottom'], default: AUDIO_VIZ_DEFAULTS.alignment },
-          audioVizBars: {
-            type: 'number',
-            minimum: AUDIO_VIZ_LIMITS.bars.min,
-            maximum: AUDIO_VIZ_LIMITS.bars.max,
-            description: 'Rounded and clamped to the range by the composition.',
-          },
-          audioVizGain: {
-            type: 'number',
-            minimum: AUDIO_VIZ_LIMITS.gain.min,
-            maximum: AUDIO_VIZ_LIMITS.gain.max,
-          },
-          audioVizSmoothing: {
-            type: 'number',
-            minimum: AUDIO_VIZ_LIMITS.smoothing.min,
-            maximum: AUDIO_VIZ_LIMITS.smoothing.max,
-          },
-          audioVizWidth: { type: 'number', exclusiveMinimum: 0 },
-          audioVizHeight: { type: 'number', exclusiveMinimum: 0 },
-        },
+        properties: propertiesForDomain('slide'),
       },
       fontPresetMap: {
         type: 'object',
@@ -321,14 +234,19 @@ export const buildProjectSchema = () => {
         type: 'object',
         required: ['filePath'],
         additionalProperties: true,
-        properties: {
-          id: { type: 'string' },
-          name: { type: 'string' },
-          family: { type: 'string' },
-          filePath: { type: 'string', minLength: 1, pattern: '\\S', description: 'Local font file (.ttf/.otf/.woff/.woff2) path or URL; must contain a non-whitespace character; missing local file is a warning.' },
-          weight: { type: 'string' },
-          style: { type: 'string', enum: [...FONT_STYLES], default: 'normal' },
-        },
+        properties: Object.fromEntries(
+          STYLE_FIELDS_BY_DOMAIN.font.map((entry) => {
+            const node: Record<string, any> = schemaForField(entry);
+            if (entry.key === 'filePath') {
+              node.minLength = 1;
+              node.pattern = '\\S';
+              node.description =
+                `${entry.description} Required and must contain a non-whitespace character; ` +
+                'reference it from style.fontFamily/nameFontFamily/timestampFontFamily/slide.fontFamily as "Family", sans-serif.';
+            }
+            return [entry.key, node];
+          }),
+        ),
       },
     },
   };

@@ -16,13 +16,8 @@ import {
   type FromSubsResult,
   type ImportSubsResult,
 } from './subtitle-commands.js';
-
-class CliUsageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CliUsageError';
-  }
-}
+import { CliUsageError } from './errors.js';
+import { runStyleCli } from './style-commands.js';
 
 const HELP_TEXT = `pomchat-cli ${readPackageVersion()} — headless renderer for PomChat projects (.pomchat)
 
@@ -33,6 +28,15 @@ Usage:
   pomchat validate <project.pomchat> [--json]
   pomchat info <project.pomchat> [--json]
   pomchat schema [--json] [--out <file>]
+  pomchat style list [<project.pomchat>] [--domain <name>|all] [--speaker <id>] [--slide <index>] [--json]
+  pomchat style get <project.pomchat> <path> [--effective] [--json]
+  pomchat style set <project.pomchat> <path> <value> [--dry-run] [--json]
+  pomchat style set-batch <project.pomchat> --json-patch '<json>' [--dry-run] [--json]
+  pomchat style reset <project.pomchat> <path> [--json]
+  pomchat style preset list|show <name>|apply <project.pomchat> <name> (--speaker <id> | --annotation) [--no-lock] [--with-layout] [--json]
+  pomchat style preset save <project.pomchat> <name> (--speaker <id> | --annotation) [--json]
+  pomchat style preset export <project.pomchat> -o <presets.json> [--json]
+  pomchat style preset import <project.pomchat> <presets.json> [--json]
   pomchat doctor [--json] [--ensure-browser]
   pomchat render <project.pomchat> -o <output.mp4|.mov|.webm> [options]
   pomchat still  <project.pomchat> -o <output.png> [--time <seconds> | --frame <n>] [options]
@@ -51,6 +55,14 @@ Options:
   --offset <sec>          import-subs / from-subs: shift subtitle times in seconds (may be negative)
   --tail <sec>            import-subs / from-subs: LRC last cue duration in seconds (default 3)
   --out <file>            schema: write the JSON Schema to a file
+  --domain <name>         style list: speaker|style|layout|background|slide|font|markdown|all
+  --slide <index>         style list: filter to background.slides[index] (0-based)
+  --effective             style get: put the effective (default-merged) value in value
+  --dry-run               style set / set-batch: validate and report without writing
+  --json-patch <json>     style set-batch: object of path->value or nested project patch
+  --annotation            style preset apply/save: target speakers.ANNOTATION
+  --no-lock               style preset apply: do not set lockPreset=true
+  --with-layout           style preset apply: also apply the preset's suggested chatLayout values
   --range <start-end>     Override the project exportRange, in seconds (e.g. 1-3.5)
   --quality <level>       fast | balance | high (overrides project exportQuality)
   --hardware <mode>       auto | gpu | cpu (overrides project exportHardware)
@@ -156,8 +168,10 @@ const parseOptionalNonEmptyOption = (name: string, value: string | undefined): s
 
 const VALUE_OPTIONS = new Set([
   'output', 'time', 'range', 'quality', 'hardware', 'concurrency', 'frame', 'name', 'audio', 'out',
-  'title', 'speaker', 'offset', 'tail',
+  'title', 'speaker', 'offset', 'tail', 'domain', 'slide', 'json-patch',
 ]);
+
+const NEGATIVE_POSITIONAL_PREFIX = '\u0001POMCHAT_NEG:';
 
 /**
  * parseArgs treats a value that starts with "-" as another option ("Option '--time' argument is
@@ -190,6 +204,12 @@ const normalizeValueArguments = (argv: string[]): string[] => {
     if (token === '-o' && argv[i + 1] !== undefined && argv[i + 1] === '') {
       result.push('--output=');
       i += 1;
+      continue;
+    }
+    // Standalone negative numbers are valid style values (e.g. rotation, offsetX); encode
+    // them so Node's parseArgs does not treat "-30" as an unknown short option.
+    if (/^-(?:\d|\.\d)/.test(token)) {
+      result.push(`${NEGATIVE_POSITIONAL_PREFIX}${token}`);
       continue;
     }
     result.push(token);
@@ -390,6 +410,14 @@ interface ParsedCli {
     tail?: string;
     title?: string;
     out?: string;
+    domain?: string;
+    slide?: string;
+    effective?: boolean;
+    'dry-run'?: boolean;
+    'json-patch'?: string;
+    annotation?: boolean;
+    'no-lock'?: boolean;
+    'with-layout'?: boolean;
     help?: boolean;
     version?: boolean;
   };
@@ -423,6 +451,14 @@ const run = async (argv: string[]): Promise<number> => {
         tail: { type: 'string' },
         title: { type: 'string' },
         out: { type: 'string' },
+        domain: { type: 'string' },
+        slide: { type: 'string' },
+        effective: { type: 'boolean', default: false },
+        'dry-run': { type: 'boolean', default: false },
+        'json-patch': { type: 'string' },
+        annotation: { type: 'boolean', default: false },
+        'no-lock': { type: 'boolean', default: false },
+        'with-layout': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'V', default: false },
       },
@@ -453,6 +489,14 @@ const run = async (argv: string[]): Promise<number> => {
       tail: values.tail,
       title: values.title,
       out: values.out,
+      domain: values.domain,
+      slide: values.slide,
+      effective: values.effective ? true : undefined,
+      'dry-run': values['dry-run'] ? true : undefined,
+      'json-patch': values['json-patch'],
+      annotation: values.annotation ? true : undefined,
+      'no-lock': values['no-lock'] ? true : undefined,
+      'with-layout': values['with-layout'] ? true : undefined,
     };
     for (const [key, value] of Object.entries(provided)) {
       if (value !== undefined && !allowed.includes(key)) {
@@ -546,6 +590,10 @@ const run = async (argv: string[]): Promise<number> => {
       process.stdout.write(`${JSON.stringify(schema, null, 2)}\n`);
     }
     return 0;
+  }
+
+  if (command === 'style') {
+    return runStyleCli(positionals, values);
   }
 
   if (command === 'init') {
@@ -762,7 +810,11 @@ const main = async () => {
     }
     const message = isCancelled ? 'Export cancelled' : error instanceof Error ? error.message : String(error);
     if (jsonMode) {
-      process.stdout.write(`${JSON.stringify({ ok: false, command: errorCommand, error: { code, message } }, null, 2)}\n`);
+      const errorPayload: Record<string, unknown> = { code, message };
+      if (error?.path !== undefined) errorPayload.path = error.path;
+      if (error?.didYouMean !== undefined) errorPayload.didYouMean = error.didYouMean;
+      if (Array.isArray(error?.errors)) errorPayload.errors = error.errors;
+      process.stdout.write(`${JSON.stringify({ ok: false, command: errorCommand, error: errorPayload }, null, 2)}\n`);
     } else {
       process.stderr.write(`pomchat: ${message}\n`);
       if (isUsage) {

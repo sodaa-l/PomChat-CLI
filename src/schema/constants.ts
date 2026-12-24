@@ -42,6 +42,8 @@ export const BUBBLE_MAX_WIDTH_PERCENT = { min: 15, max: 95 } as const;
 
 export const DEFAULT_CHAT_LAYOUT: Record<string, unknown> = {
   paddingTop: 0,
+  topFadeEnabled: false,
+  topFadeHeight: 120,
   paddingBottom: 40,
   paddingX: 48,
   paddingLeft: 48,

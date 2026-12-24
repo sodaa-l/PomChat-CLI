@@ -32,7 +32,10 @@
     "smoke:parity": "node scripts/smoke-parity.mjs",
     "smoke:cancel": "node scripts/smoke-cancel.mjs",
     "qa": "node scripts/qa-acceptance.mjs",
-    "test": "node --test scripts/test-cli.mjs"
+    "test": "node --test scripts/test-cli.mjs scripts/test-style.mjs",
+    "test:style": "node --test scripts/test-style.mjs",
+    "smoke:style": "node scripts/smoke-style.mjs",
+    "docs:style": "node scripts/generate-style-reference.mjs"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.550",
