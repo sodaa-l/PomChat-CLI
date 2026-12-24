@@ -10,9 +10,10 @@
 biliup**。上游源码来源与 commit 见 [`NOTICE.md`](../NOTICE.md)，许可沿用 [`LICENSE`](../LICENSE)（MIT）。
 
 当前为第一 + 第二阶段：第一阶段 `doctor` / `still` / `render` 三条命令已在本机真实跑通；第二阶段新增面向
-agent 的 `init` / `validate` / `info` / `schema` 与 `still --frame`（决策 07），以及并行分段、透明导出、取消 API
-（决策 08，CLI 已接线 SIGINT/SIGTERM 取消）。仍不包含：导出日志文件、桌面端资源导入/迁移、
-`still --transparent`，以及 macOS/Linux 实机验证（见决策 06 的后续更新注记与第 6 节）。
+agent 的 `init` / `validate` / `info` / `schema` 与 `still --frame`（决策 07），并行分段、透明导出、取消 API
+（决策 08，CLI 已接线 SIGINT/SIGTERM 取消），以及字幕导入 `import-subs` / `from-subs`（ASS/SRT/LRC 零依赖
+解析 → `content[]`/完整工程，决策 09）。仍不包含：导出日志文件、桌面端资源导入/迁移、`still --transparent`、
+ASS/SRT/LRC 样式与特效保留，以及 macOS/Linux 实机验证（见决策 06 的后续更新注记与第 6 节）。
 
 ## 2. 常用命令
 
@@ -22,6 +23,8 @@ npm run build               # esbuild 打包 src/cli → dist/cli.js、src/core/
 npm run typecheck           # tsc --noEmit（Node 侧 + 移植的 Remotion 组合）
 
 node bin/pomchat.mjs init my-video --name "My Video" [--audio examples/demo/assets/demo-audio.m4a] [--force] [--json]
+node bin/pomchat.mjs from-subs fixtures/subs/short.srt -o my-video --title "My Video" [--audio <path>] [--force] [--json]
+node bin/pomchat.mjs import-subs my-video/project.pomchat fixtures/subs/multi.ass --replace [--speaker <name>] [--offset <sec>] [--tail <sec>] [--json]
 node bin/pomchat.mjs validate examples/demo/demo.pomchat [--json]
 node bin/pomchat.mjs info examples/demo/demo.pomchat [--json]
 node bin/pomchat.mjs schema [--json] [--out pomchat.schema.json]
@@ -32,7 +35,7 @@ node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/demo.mp4
 node bin/pomchat.mjs render examples/demo/demo.pomchat -o .tmp/clip.mp4 --range 2-4
 
 npm run smoke               # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
-npm test                    # CLI 契约测试 28 项：validate/info/schema/init/still --frame/参数/退出码/SIGINT 取消（先 build，约 18s）
+npm test                    # CLI 契约测试 35 项：validate/info/schema/init/import-subs/from-subs/still --frame/退出码/SIGINT 取消（先 build，约 34s）
 npm run qa                  # 独立 QA 验收脚本 scripts/qa-acceptance.mjs（约 46s；2026-12-24 修复后 41 PASS / 0 FAIL / 0 KNOWN）
 npm run smoke:parity        # 上游能力回归（字体/背景视频/GIF/多轨/Markdown 图片/alpha/单双段，约 50s）
 npm run smoke:cancel        # 核心取消 API 验证（预取消/渲染中/静帧/并行/取消后再渲染）
@@ -47,11 +50,13 @@ node scripts/make-example.mjs  # 重新生成 examples/demo（纯 JS PNG + ffmpe
 ```
 bin/pomchat.mjs
   └─ dist/cli.js            （esbuild 打包自 src/cli/index.ts，npm 依赖保持 external）
-       ├─ src/cli/index.ts            参数解析、命令分发、进度/摘要/JSON 输出、退出码
+       ├─ src/cli/index.ts            参数解析、命令分发、进度/摘要/JSON 输出、退出码、SIGINT/SIGTERM 取消接线
+       ├─ src/cli/subtitles.ts        ASS/SRT/LRC 零依赖解析（标签清理、说话人标签、时间平移/异常条目 warning）
+       ├─ src/cli/subtitle-commands.ts importSubtitles()/projectFromSubtitles()：写 content/speakers、音频探测、exportRange
        ├─ src/core/project.ts         loadProject()：.pomchat → CliRenderConfig（解析相对资源路径、默认值、校验）
-       ├─ src/core/validate.ts        validateProjectFile()：纯静态校验（一次收集全部 errors/warnings，不渲染/不联网）
+       ├─ src/core/validate.ts        validateProjectFile()：纯静态校验（一次收集全部 errors/warnings，不渲染/不联网；字幕引导）
        ├─ src/core/info.ts            inspectProject()：静态摘要（时长/帧数/字幕/说话人/图层/导出/缺失资源）
-       ├─ src/core/init.ts            initProject()：生成最小完整工程（可复制 --audio 到 assets/）
+       ├─ src/core/init.ts            initProject() + 共享 buildProjectTemplate/installAudioAsset/assertProjectFileWritable
        ├─ src/schema/constants.ts     枚举、范围、默认值（与 project.ts / 组合实际使用对齐）
        ├─ src/schema/project-schema.ts buildProjectSchema()：draft 2020-12 自包含工程 JSON Schema
        ├─ src/core/doctor.ts          环境体检：版本、ffmpeg/ffprobe、浏览器、--ensure-browser
@@ -81,11 +86,13 @@ Remotion 组合（由 @remotion/bundler 直接打包 TSX，不经过 esbuild）�
 
 | 模块 | 职责 |
 | --- | --- |
-| `src/cli/index.ts` | `init` / `validate` / `info` / `schema` / `doctor` / `render` / `still`；参数解析（负数值/空串清晰报错、`--json` 前后置、`--version` 仅顶层、`--help --json` JSON envelope）；`render`/`still` 接 SIGINT/SIGTERM → AbortSignal（退出码 130）；`--json` 单对象输出；退出码 0 成功、1 运行/校验失败、2 用法错误、130 取消 |
+| `src/cli/index.ts` | `init` / `import-subs` / `from-subs` / `validate` / `info` / `schema` / `doctor` / `render` / `still`；参数解析（负数值/空串清晰报错、`--json` 前后置、`--version` 仅顶层、`--help --json` JSON envelope）；`render`/`still` 接 SIGINT/SIGTERM → AbortSignal（退出码 130）；`--json` 单对象输出；退出码 0 成功、1 运行/校验失败、2 用法错误、130 取消 |
+| `src/cli/subtitles.ts` | 零依赖字幕解析器：`detectSubtitleFormat`、`parseSubtitleFile`；ASS（Format/Dialogue、`{...}`/`\N`/`\h`、Name→Style 回退）、SRT（多行、`,`/`.` 毫秒、HTML 标签剥离）、LRC（多标签展开、元数据忽略、同 start 合并、`--tail`）；`--offset` 平移/夹 0/丢弃、毫秒取整、结构化 warning |
+| `src/cli/subtitle-commands.ts` | `importSubtitles`（`--replace` 防覆盖、speakers 合并/新 id 分配/left-right 交替、只写 content/speakers、写入后 validate、exportRange 溢出 warning）与 `projectFromSubtitles`（init 模板、音频复制/ffprobe 时长探测、`exportRange = [0, ceilMs(max(字幕末+0.2, 音频时长))]`、nextSteps） |
 | `src/core/project.ts` | 读取 `.pomchat`；移植上游 `sanitizeProjectConfig` + `getExportConfig` 的默认值与路径解析；校验 `exportRange` 与音频存在性 |
-| `src/core/validate.ts` | 纯静态校验：结构/类型/枚举/范围/时间倒挂/speaker 引用/资源存在性（含 content 内本地 Markdown 图片 warning）/颜色白名单；一次收集全部 `errors`/`warnings`（含 `PROJECT_*` 码），不发网络、不 bundle |
+| `src/core/validate.ts` | 纯静态校验：结构/类型/枚举/范围/时间倒挂/speaker 引用/资源存在性（含 content 内本地 Markdown 图片 warning）/颜色白名单；字幕引导 `PROJECT_SUBTITLES_NOT_IMPORTED`（error）/`PROJECT_SUBTITLE_FILE_PRESENT`（warning）；一次收集全部 `errors`/`warnings`（含 `PROJECT_*` 码），不发网络、不 bundle |
 | `src/core/info.ts` | 静态摘要：归一化 fps/dimensions、composition 同规则时长、字幕/说话人/图层统计、背景类型、音频可视化、导出字段、校验问题 |
-| `src/core/init.ts` | 脚手架：目录/文件/默认目标解析，最小完整工程 JSON，`--name`/`--audio`/`--force`，写入后自动 validate 并给 nextSteps |
+| `src/core/init.ts` | 脚手架：目录/文件/默认目标解析，最小完整工程 JSON，`--name`/`--audio`/`--force`，写入后自动 validate 并给 nextSteps；导出 `buildProjectTemplate`/`installAudioAsset`/`assertProjectFileWritable` 供 `from-subs` 复用 |
 | `src/schema/constants.ts` | 工程枚举、范围、颜色白名单（hex/数值 rgb/hsl/35 个常见小写命名色）与默认值（与 `project.ts`/组合一致，供 schema、validate、init 共用） |
 | `src/schema/project-schema.ts` | 生成 draft 2020-12、自包含（仅 `#/$defs/*`）的工程 JSON Schema（非空字符串 `pattern:"\\S"`、颜色 pattern 与 validate 一致），供 `pomchat schema` 输出 |
 | `src/core/export.ts` | 父进程编排：头像缓存、音频可视化预计算、临时产物路径、fork worker、进度转发、`replaceExportOutput`、并行分段（`runParallelExport`）、`AbortSignal` 取消、清理；`resolveExportFormatForOutput` 按扩展名选择 alpha 格式；`ExportCancelledError` |
@@ -127,6 +134,19 @@ Remotion 组合（由 @remotion/bundler 直接打包 TSX，不经过 esbuild）�
 `--frame <n>`（整数 >= 0，与 `--time` 互斥）由 CLI 先按 `computeDurationInFrames` 校验 `n < durationInFrames`
 （越界报 `CLI_TIME_OUT_OF_RANGE`），再以 `timeSeconds = n / fps` 传给 `renderStill`，保证 composition 帧精确对齐；
 JSON 额外带 `requestedFrame`。
+
+### 字幕导入数据流（`import-subs` / `from-subs`）
+
+- `import-subs`：`readProjectDocument` 读工程（不启动浏览器/不渲染）→ 检查 `content`/`speakers` 类型 → 非空
+  `content` 无 `--replace` 抛 `CLI_CONTENT_EXISTS` → `parseSubtitleFile`（零依赖解析，毫秒取整 + `--offset`，
+  坏条目 warning 丢弃）→ 说话人标签映射到已有或新增 `speakers`（新 speaker 不写 style，side 交替）→ 仅覆盖
+  `content` 与 `speakers` 写回工程 → `validateProjectFile`；内容 end 超出原 `exportRange.end` 记
+  `SUBS_CONTENT_BEYOND_EXPORT_RANGE` warning；`warnings` = 解析警告 + 范围警告 + 校验警告。
+- `from-subs`：解析字幕 → `resolveInitTarget(-o)` → `assertProjectFileWritable` → 可选 `installAudioAsset` 复制
+  音频并用 `resolveFfprobeBinary`/`getFfmpegProbeJson` 探测时长（失败 `SUBS_AUDIO_DURATION_UNKNOWN` warning）→
+  `exportRange = {start:0, end: ceilMs(max(字幕最大 end + 0.2, 音频时长 ?? 0))}` → `buildProjectTemplate`（30fps /
+  1280x720 / 默认导出字段，`subtitleFormat`=实际格式）→ 写入由字幕生成的 `speakers`/`content` → 自动 `validate`
+  并生成 `nextSteps`。`--replace` 为 `--force` 别名。详细解析/映射规则见决策 09。
 
 ## 4. 缓存与临时文件
 
@@ -175,11 +195,22 @@ JSON 额外带 `requestedFrame`。
   - 取消：`render`/`still` 监听 SIGINT/SIGTERM → `AbortController.abort()` → 核心取消 API；`--json` 输出
     `{ok:false,command,error:{code:"EXPORT_CANCELLED",message:"Export cancelled"}}`，非 JSON stderr 提示，退出码
     130；重复信号忽略，监听在 `finally` 移除，无输出/`.part` 残留。
-  详细契约见 `docs/decisions/07-agent-cli-schema.md`。
+  - `import-subs`：输出 `{ok:true,command:"import-subs",project,subtitle,format,imported,speakers,speakersAdded,
+    durationSeconds,replaced,exportRange,warnings,valid,errors,summary}`；非空 content 未 `--replace` 为
+    `CLI_CONTENT_EXISTS`（退出 1，文件不变）；字幕缺失/空/格式错为 `SUBS_NOT_FOUND`/`SUBS_EMPTY`/
+    `SUBS_INVALID_FORMAT`（退出 1）；扩展名不支持等为 `CLI_USAGE`（退出 2）。
+  - `from-subs`：输出 `{ok:true,command:"from-subs",project,projectPath,title,subtitle,format,audio,created,
+    imported,speakers,speakersAdded,durationSeconds,exportRange,valid,errors,warnings,summary,nextSteps}`；目标
+    冲突 `CLI_TARGET_EXISTS`、`--audio` 源缺失 `PROJECT_NOT_FOUND`、目标为目录 `CLI_INVALID_OPTION`（均退出 1）；
+    用法错误（扩展名/空 `--title`/`--speaker`/`--offset`/`--tail`/`-o`/`--audio`）`CLI_USAGE`（退出 2）。
+  详细契约见 `docs/decisions/07-agent-cli-schema.md` 与 `docs/decisions/09-subtitle-import.md`。
 - **错误码与退出码**：`PROJECT_NOT_FOUND` / `PROJECT_INVALID_JSON` / `PROJECT_INVALID_SHAPE` /
   `PROJECT_INVALID_RANGE` / `PROJECT_MISSING_AUDIO` / `PROJECT_MISSING_FIELD` / `PROJECT_INVALID_TYPE` /
   `PROJECT_INVALID_VALUE` / `PROJECT_UNKNOWN_SPEAKER`（error）；`PROJECT_MISSING_ASSET`（含 `content[].text`
-  内本地 Markdown 图片）/ `PROJECT_AUDIO_VIZ_NO_AUDIO`（warning，path 精确到 `background.slides[i]`）。
+  内本地 Markdown 图片）/ `PROJECT_AUDIO_VIZ_NO_AUDIO`（warning，path 精确到 `background.slides[i]`）/
+  `PROJECT_SUBTITLE_FILE_PRESENT`（warning：content 空但工程目录顶层有 `.ass/.srt/.lrc`）/
+  `SUBS_CONTENT_BEYOND_EXPORT_RANGE` / `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_SKIPPED_*` / `SUBS_TIME_CLAMPED`
+  （字幕导入 warnings）。
 
   | 错误码 | 退出码 | 说明 |
   | --- | --- | --- |
@@ -187,7 +218,10 @@ JSON 额外带 `requestedFrame`。
   | `EXPORT_CANCELLED` | 130 | `render`/`still` 运行中收到 SIGINT/SIGTERM（`message` 固定 `"Export cancelled"`） |
   | `CLI_INVALID_OPTION` | 1 | 特例：`init` 空白 `--name`、目标路径是目录等运行期非法目标；直接调核心 API 时非法 quality/hardware/concurrency/time 也用它 |
   | `CLI_TIME_OUT_OF_RANGE` | 1 | `still --time`/`--frame` 超出可渲染范围 |
-  | `CLI_TARGET_EXISTS` / `CLI_OUTPUT_WRITE_FAILED` | 1 | `init` 目标已存在且无 `--force` / `schema --out` 写文件失败 |
+  | `CLI_TARGET_EXISTS` / `CLI_OUTPUT_WRITE_FAILED` | 1 | `init`/`from-subs` 目标已存在且无 `--force`、同名音频资产冲突 / `schema --out` 写文件失败 |
+  | `CLI_CONTENT_EXISTS` | 1 | `import-subs` 目标工程已有非空 `content[]` 且未传 `--replace` |
+  | `SUBS_NOT_FOUND` / `SUBS_EMPTY` / `SUBS_INVALID_FORMAT` | 1 | 字幕文件不可读 / 空或无可用条目 / ASS 缺 `[Events]`/`Format`、SRT 无 `-->` 或合法时间、LRC 无时间标签 |
+  | `PROJECT_SUBTITLES_NOT_IMPORTED` | 1 | 校验错误：`content[]` 为空且 `assPath` 非空；消息指向 `import-subs`/`from-subs` |
   | `CLI_MISSING_OUTPUT` | 1 | 仅在直接调用核心 API `exportVideo`/`renderStill` 时出现；CLI 缺 `-o` 报 `CLI_USAGE`（退出 2） |
   | `PROJECT_*` | 1 | 工程不可读/非法 JSON/缺音频等运行/校验错误；`validate` 以完整校验报告形式返回 |
   | `RENDER_FAILED` / `PROJECT_ERROR` | 1 | 无具体 code 的兜底错误（CLI `main` 兜底为 `RENDER_FAILED`；`validate` 读取阶段意外错误兜底 `PROJECT_ERROR`） |
@@ -198,6 +232,9 @@ JSON 额外带 `requestedFrame`。
   资源存在性（含 content 内本地 Markdown 图片 warning）。非空字符串用 `trim()` + schema `pattern:"\\S"` 对齐；
   颜色白名单（hex、数值 rgb/rgba/hsl/hsla、35 个常见小写命名色）schema/validate 共用 `COLOR_PATTERN`。
   改字段/范围时需同步 `constants.ts`、`project-schema.ts`、`validate.ts`、决策 04/07。
+- **字幕导入**：`src/cli/subtitles.ts` 手写零依赖解析（不新增 npm 包）；`from-subs` 复用 `init` 模板与音频安装，
+  用现有 `binaries.ts` ffprobe 探测时长；ASS/SRT/LRC 只保留文本/时间/说话人，不保留样式/特效/定位；
+  仅 UTF-8、仅 `.ass/.srt/.lrc`。规则见决策 09；改解析规则时同步 `fixtures/subs` 与 `docs/decisions/09`。
 - **验证门槛**：改动后至少跑 `npm run typecheck && npm run build && npm test`（涉及 CLI/Schema/文档时再跑
   `npm run qa`）以及 `npm run smoke`；涉及组合/上游同步时再跑 `still` 并目检 PNG 或对比帧 md5。
 
@@ -267,6 +304,28 @@ JSON 额外带 `requestedFrame`。
     content/slide 的 `start`/`end` 做浮点比较，对 ULP 级误差敏感；agent 写工程时应输出精确小数时间戳（如
     `3.3`，而不是 `4 * 0.8 + 0.1` 得到的 `3.3000000000000003`），否则在边界处（含并行分段边界帧）可能差
     1 帧显隐。无需改代码，已由 QA 记录为提示级。
+21. **字幕导入（`import-subs` / `from-subs`，决策 09）**：
+    - 解析器在 `src/cli/subtitles.ts`，零新增依赖；只支持 UTF-8 的 `.ass`/`.srt`/`.lrc`（`.ssa`/`.vtt` 等报
+      `CLI_USAGE` 退出 2）。ASS 解析 `[Events]` 的 `Format`/`Dialogue`（忽略 `Comment:`、去 `{...}` 标签、
+      `\N`/`\n`→换行、`\h`→空格；说话人 Name 空/`Default`/纯数字回退 Style）；SRT 多块+多行文本、`,`/`.` 毫秒、
+      剥离 `<i>/<b>/<u>/<s>/<font>` 与 `<br>`；LRC 连续时间标签展开、同 start 多行合并（原文+译文用 `\n`）、
+      元数据忽略、最后一条持续 `--tail`（默认 3s）。
+    - 时间统一毫秒取整；`--offset` 平移后 `start<0` 夹 0（`SUBS_TIME_CLAMPED`）、`end<=0` 或 `end<=start` 丢弃
+      （`SUBS_SKIPPED_INVALID_TIME`）、空文本丢弃（`SUBS_SKIPPED_EMPTY_TEXT`）；全部丢弃/空文件 → `SUBS_EMPTY`。
+    - 新说话人不写 `style`（组合默认样式兜底），id 取 ASCII 标签 / `Speaker A`→`A` / 否则 `S1,S2…`，side 按新增
+      顺序 left/right 交替；已有 speaker 按 id/name（忽略大小写）复用且不改写。`import-subs` 只改 `content` 与
+      `speakers`，不修改 `exportRange`（越界仅 warning `SUBS_CONTENT_BEYOND_EXPORT_RANGE`）；已有非空 content 未
+      `--replace` 报 `CLI_CONTENT_EXISTS`。
+    - `from-subs` 复用 init 模板（30fps/1280x720/默认导出字段）、目标解析与音频复制；`exportRange.end =
+      ceilMs(max(字幕最大 end + 0.2, 音频时长 ?? 0))`（`ceilMs(x)=ceil(x*1000-1e-6)/1000` 防 ULP）；音频时长用现有
+      ffprobe 探测，失败 warning `SUBS_AUDIO_DURATION_UNKNOWN` 并回退字幕 end+0.2s；`subtitleFormat` 写实际格式，
+      `assPath` 为空。
+    - 样式/定位/特效/绘图/逐字高亮不保留；`validate` 的目录字幕提示只看工程目录顶层 `.ass/.srt/.lrc`。
+22. **validate 字幕引导与空 content 兼容**：`content[]` 为空且 `assPath` 非空 → error
+    `PROJECT_SUBTITLES_NOT_IMPORTED`（退出 1）；`content` 缺失时 `PROJECT_MISSING_FIELD` 消息追加引导；`content[]`
+    为空、无 `assPath`、但工程目录顶层有 `.ass/.srt/.lrc` → warning `PROJECT_SUBTITLE_FILE_PRESENT`（仍退出 0）；
+    既无 `assPath` 也无字幕文件时空 content 仍合法（QA 验收依赖）。`info` 仍对任何可解析对象退出 0，`valid:false`
+    反映引导错误。
 
 ## 7. 本机验证记录（2026-12-24，Windows x64 / Node v24.22.1 / npm 11.19.1）
 
@@ -337,6 +396,28 @@ JSON 额外带 `requestedFrame`。
 - 未重跑：`render`、`npm test`、`smoke*`、`qa`（避免与 QA/核心并行抢 CPU）；耗时与结果引用上节既有记录
   （`npm test` 28/28 约 18s、`qa` 41 PASS / 0 FAIL / 0 KNOWN 约 46s、`smoke:parity` 约 50s）。
 
+### 字幕导入与 from-subs（2026-12-24）
+
+- 新增 `import-subs` / `from-subs`（`src/cli/subtitles.ts`、`src/cli/subtitle-commands.ts`）；`fixtures/subs/`
+  自造 `multi.ass`、`multiline.srt`、`sample.lrc`、`short.srt`、`empty.srt`、`bad.srt`、`bad.ass`、`inverted.srt`；
+  `scripts/test-cli.mjs` 28 → **35 项**（新增 7 项覆盖解析、说话人映射、`--replace`/`--force`、--audio/探测、
+  validate 引导与真实出图出片）。
+- 隔离缓存下实测（`.tmp/cli/`）：`from-subs fixtures/subs/short.srt -o .tmp/cli/manual/short.pomchat --json`
+  退出 0（0.8s），`imported:1`、`speakers:["A"]`、`exportRange:{0,0.8}`、`summary.durationInFrames:24`、`valid:true`；
+  `import-subs` 对 `fixtures/subs/multi.ass` 退出 0（4 条、speakers `Alice/CommentStyle/Default`、文字
+  `Hello\nSecond line !`、`Back to **Alice**`）；`fixtures/subs/sample.lrc` 4 条区间
+  `0.5-1.5 / 1.5-2 / 2-3 / 3-6`（`--tail 1.5` 最后一条 `3-4.5`，`--offset -0.75` 首条夹到 `0-0.75` 并 warning）；
+  `from-subs --audio examples/demo/assets/demo-audio.m4a` 退出 0、`audioPath:assets/demo-audio.m4a`、
+  `exportRange.end` 扩到音频时长（≈8s）；坏音频探测 warning `SUBS_AUDIO_DURATION_UNKNOWN`、回退 `0.8s`。
+- `from-subs fixtures/subs/short.srt` → `validate`（valid，1 content / 1 speaker / 24 帧 / 0.8s）→ `info` →
+  `still --frame 12`（1280x720 PNG，约 2–6s）→ `render -o clip.mp4 --range 0-0.4 --quality fast --hardware cpu
+  --concurrency 2`（退出 0，真实出片）整链路在 `npm test` 中通过。
+- 错误码实测：空字幕 `SUBS_EMPTY`（退出 1）、坏 SRT/ASS `SUBS_INVALID_FORMAT`（退出 1）、字幕缺失
+  `SUBS_NOT_FOUND`（退出 1）、已有 content 未 `--replace` `CLI_CONTENT_EXISTS`（退出 1）、非 `.ass/.srt/.lrc`
+  扩展名 `CLI_USAGE`（退出 2）。
+- 门槛：`npm run typecheck && npm run build && npm test` **35/35 通过**（约 33s）；`node scripts/qa-acceptance.mjs`
+  复跑仍为 **41 PASS / 0 FAIL / 0 KNOWN**（空 content 兼容未破坏）。
+
 ## 8. 决策索引
 
 | 编号 | 决策 | 文档 | 摘要 |
@@ -349,3 +430,4 @@ JSON 额外带 `requestedFrame`。
 | 06 | CLI 契约、第一阶段范围与限制 | [`decisions/06-cli-contract-phase1.md`](decisions/06-cli-contract-phase1.md) | 第一阶段三命令 + `--json` + 退出码与限制（历史正文）；并行/alpha/取消/agent 命令面的后续更新见 07/08 |
 | 07 | Agent 命令面与 Project Schema（第二阶段） | [`decisions/07-agent-cli-schema.md`](decisions/07-agent-cli-schema.md) | `init` / `validate` / `info` / `schema` + `still --frame`；JSON 契约、错误/警告码→退出码、validate↔schema 规则（含 Markdown 本地图片 warning 与颜色白名单）、init 行为、参数边界、SIGINT/SIGTERM 取消（退出 130）与测试 |
 | 08 | 并行分段导出与第二阶段核心变更 | [`decisions/08-parallel-segments.md`](decisions/08-parallel-segments.md) | 恢复上游双 worker 分段/拼接/PCM 混流与 16s 对比数据；`.mov/.webm`→alpha 实测；取消 API；parity 样例；Linux 沙箱/字体告警核查 |
+| 09 | 字幕导入与从字幕生成工程 | [`decisions/09-subtitle-import.md`](decisions/09-subtitle-import.md) | `import-subs` / `from-subs`；ASS/SRT/LRC 零依赖解析、说话人映射、`--offset`/`--tail`、`exportRange` 算法与音频探测、validate 字幕引导与错误码 |

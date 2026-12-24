@@ -1,0 +1,8 @@
+1
+00:00:00,200 --> 00:00:01,400
+<i>First</i> line with **bold**
+continues on line two
+
+2
+00:00:01.600 --> 00:00:02.700
+Second cue

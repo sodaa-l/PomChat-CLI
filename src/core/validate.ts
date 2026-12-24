@@ -70,6 +70,19 @@ const isRemotePath = (value: string) => /^(https?:\/\/|data:|blob:)/i.test(value
 
 const roundSeconds = (value: number) => Math.round(value * 1e6) / 1e6;
 
+const SUBTITLE_FILE_EXTENSIONS = ['.ass', '.srt', '.lrc'] as const;
+
+const findSubtitleFilesInDir = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && SUBTITLE_FILE_EXTENSIONS.some((extension) => entry.name.toLowerCase().endsWith(extension)))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+};
+
 const MARKDOWN_ESCAPABLE_CHARS = new Set(['\\', '[', ']', '(', ')', '<', '>', '!', '*', '_', '`', '#', '+', '-', '.', '|', '{', '}']);
 
 /**
@@ -597,11 +610,55 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
   }
 
   // ---- content ----
-  const contentValue = required(parsed, 'content', '');
+  const rawAssPath = typeof parsed.assPath === 'string' ? parsed.assPath.trim() : '';
+  const contentIsMissing = !has(parsed, 'content');
+  const contentIsEmptyArray = !contentIsMissing && Array.isArray(parsed.content) && parsed.content.length === 0;
+  let cachedSubtitleFiles: string[] | null = null;
+  const subtitleFilesInProjectDir = () => {
+    if (cachedSubtitleFiles === null) cachedSubtitleFiles = findSubtitleFilesInDir(projectDir);
+    return cachedSubtitleFiles;
+  };
+  const emptyContentSubtitleHint = (): { code: string; error: boolean; message: string } | null => {
+    if (rawAssPath) {
+      return {
+        code: 'PROJECT_SUBTITLES_NOT_IMPORTED',
+        error: true,
+        message:
+          `content[] is empty while assPath is set ("${rawAssPath}"). Import the subtitle with ` +
+          '"pomchat import-subs <project.pomchat> <subtitle>", or create a project with "pomchat from-subs <subtitle>".',
+      };
+    }
+    const files = subtitleFilesInProjectDir();
+    if (files.length) {
+      const listed = files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
+      return {
+        code: 'PROJECT_SUBTITLE_FILE_PRESENT',
+        error: false,
+        message:
+          `content[] is empty; found subtitle file(s) in the project directory (${listed}). ` +
+          'Import them with "pomchat import-subs <project.pomchat> <subtitle>" or use "pomchat from-subs <subtitle>".',
+      };
+    }
+    return null;
+  };
+  const contentHint = contentIsMissing || contentIsEmptyArray ? emptyContentSubtitleHint() : null;
+
+  let contentValue: unknown;
+  if (contentIsMissing) {
+    const base = 'Missing required field "content".';
+    err('PROJECT_MISSING_FIELD', 'content', contentHint ? `${base} ${contentHint.message}` : base);
+  } else {
+    contentValue = parsed.content;
+  }
+
   if (contentValue !== undefined) {
     if (!Array.isArray(contentValue)) {
       err('PROJECT_INVALID_TYPE', 'content', `Expected an array, got ${jsonType(contentValue)}.`);
     } else {
+      if (contentValue.length === 0 && contentHint) {
+        if (contentHint.error) err(contentHint.code, 'content', contentHint.message);
+        else warn(contentHint.code, 'content', contentHint.message);
+      }
       contentValue.forEach((item: unknown, index: number) => {
         const p = itemPath('content', index);
         if (!isPlainObject(item)) {

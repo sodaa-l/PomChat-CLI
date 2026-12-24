@@ -63,7 +63,7 @@ export const buildProjectSchema = () => {
         default: '',
         description: 'Audio file path (relative to the .pomchat file, absolute, file://, or http(s)/data URL). Missing local audio is an error.',
       },
-      assPath: { type: 'string', default: '', description: 'Upstream ASS path; not used by the CLI renderer.' },
+      assPath: { type: 'string', default: '', description: 'Upstream ASS path; not used by the CLI renderer. If content[] is empty while assPath is set, validate errors PROJECT_SUBTITLES_NOT_IMPORTED and points to import-subs/from-subs.' },
       subtitleFormat: { type: 'string', default: 'ass', description: 'Upstream subtitle format metadata; content[] is the render source.' },
       exportRange: { $ref: '#/$defs/exportRange' },
       exportRangeCustomized: { type: 'boolean', default: false, description: 'Marks a manually chosen export range (triggers PCM audio clipping).' },
@@ -88,7 +88,7 @@ export const buildProjectSchema = () => {
       speakers: { $ref: '#/$defs/speakerMap' },
       content: {
         type: 'array',
-        description: 'Subtitle/bubble timeline entries in composition seconds.',
+        description: 'Subtitle/bubble timeline entries in composition seconds. Generate from ASS/SRT/LRC with "pomchat import-subs" / "pomchat from-subs"; empty content[] is allowed unless assPath is set (PROJECT_SUBTITLES_NOT_IMPORTED) or subtitle files are present in the project directory (PROJECT_SUBTITLE_FILE_PRESENT warning).',
         items: { $ref: '#/$defs/contentItem' },
       },
     },

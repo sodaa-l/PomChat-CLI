@@ -615,6 +615,358 @@ test('SIGINT during still cancels through AbortSignal: exit 130, single JSON env
   assert.deepEqual(fs.readdirSync(outDir), [], `cancelled still must not leave part/temp files: ${fs.readdirSync(outDir).join(', ')}`);
 });
 
+// ---------------- subtitle import / from-subs ----------------
+
+const writeEmptyProject = (filePath, extra = {}) => {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const doc = {
+    projectTitle: 'Empty Subtitle Project',
+    fps: 10,
+    dimensions: { width: 320, height: 180 },
+    exportRange: { start: 0, end: 10 },
+    speakers: {},
+    content: [],
+    ...extra,
+  };
+  fs.writeFileSync(filePath, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+  return filePath;
+};
+
+test('import-subs parses ASS speakers/tags/line breaks, merges speakers, and requires --replace', () => {
+  const projectDir = path.join(tmpRoot, 'subs-ass');
+  const project = runJson(['init', projectDir, '--json']).project;
+  const before = fs.readFileSync(project, 'utf8');
+  const conflict = runJson(['import-subs', project, fixture('subs', 'multi.ass'), '--json'], { expectStatus: 1 });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.command, 'import-subs');
+  assert.equal(conflict.error.code, 'CLI_CONTENT_EXISTS');
+  assert.equal(fs.readFileSync(project, 'utf8'), before, 'existing content must not change without --replace');
+
+  const result = runJson(['import-subs', project, fixture('subs', 'multi.ass'), '--replace', '--json']);
+  assert.equal(result.ok, true);
+  assert.equal(result.command, 'import-subs');
+  assert.equal(result.format, 'ass');
+  assert.equal(result.imported, 4);
+  assert.deepEqual(result.speakers, ['Alice', 'CommentStyle', 'Default']);
+  assert.deepEqual(result.speakersAdded, ['Alice', 'CommentStyle', 'Default']);
+  assert.equal(result.durationSeconds, 3.9);
+  assert.equal(result.replaced, true);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.exportRange, { start: 0, end: 6 });
+
+  const doc = JSON.parse(fs.readFileSync(project, 'utf8'));
+  assert.equal(doc.content.length, 4);
+  assert.deepEqual(doc.content.map((item) => [item.start, item.end, item.speaker]), [
+    [0.1, 1.2, 'Alice'], [1.3, 2.1, 'CommentStyle'], [2.2, 3, 'Default'], [3.1, 3.9, 'Alice'],
+  ]);
+  assert.equal(doc.content[0].text, 'Hello\nSecond line !');
+  assert.equal(doc.content[1].text, 'Numeric name falls back to style');
+  assert.equal(doc.content[2].text, 'Default name uses style');
+  assert.equal(doc.content[3].text, 'Back to **Alice**');
+  assert.deepEqual(doc.content[0].visible, true);
+  assert.equal(doc.content[0].type, 'text');
+  assert.equal(doc.content[0].clearBubblesBefore, false);
+  assert.equal(doc.content.some((item) => item.text.includes('This comment')), false, 'ASS Comment lines must be ignored');
+  assert.deepEqual(Object.keys(doc.speakers), ['A', 'B', 'Alice', 'CommentStyle', 'Default']);
+  assert.equal(doc.speakers.Alice.name, 'Alice');
+  assert.equal(doc.speakers.Alice.side, 'left');
+  assert.equal(doc.speakers.CommentStyle.side, 'right');
+  assert.equal(doc.speakers.Default.side, 'left');
+  assert.equal(doc.speakers.Alice.type, 'speaker');
+  assert.equal(doc.speakers.Alice.style, undefined, 'new speakers rely on composition defaults');
+  assert.equal(doc.speakers.A.name, 'Speaker A', 'existing speakers are preserved');
+  assert.equal(runJson(['validate', project, '--json']).valid, true);
+
+  const human = runCli(['import-subs', project, fixture('subs', 'multi.ass'), '--replace']);
+  assert.match(human.stdout, /Imported 4 subtitle items/);
+  assert.match(human.stdout, /Validation: OK/);
+});
+
+test('import-subs parses multi-line SRT, applies --speaker and --offset, and uses stable default speaker id', () => {
+  const firstProject = writeEmptyProject(path.join(tmpRoot, 'subs-srt', 'first.pomchat'));
+  const withSpeaker = runJson([
+    'import-subs', firstProject, fixture('subs', 'multiline.srt'), '--speaker', 'Narrator', '--json',
+  ]);
+  assert.equal(withSpeaker.ok, true);
+  assert.equal(withSpeaker.format, 'srt');
+  assert.equal(withSpeaker.imported, 2);
+  assert.deepEqual(withSpeaker.speakers, ['Narrator']);
+  assert.deepEqual(withSpeaker.speakersAdded, ['Narrator']);
+  assert.equal(withSpeaker.durationSeconds, 2.7);
+  assert.equal(withSpeaker.replaced, false);
+  assert.equal(withSpeaker.valid, true);
+  const firstDoc = JSON.parse(fs.readFileSync(firstProject, 'utf8'));
+  assert.equal(firstDoc.content[0].text, 'First line with **bold**\ncontinues on line two');
+  assert.equal(firstDoc.content[1].text, 'Second cue');
+  assert.deepEqual(firstDoc.content.map((item) => [item.start, item.end]), [[0.2, 1.4], [1.6, 2.7]]);
+  assert.equal(firstDoc.content[0].speaker, 'Narrator');
+  assert.deepEqual(firstDoc.speakers.Narrator, { name: 'Narrator', side: 'left', type: 'speaker', showAvatar: true });
+
+  const secondProject = writeEmptyProject(path.join(tmpRoot, 'subs-srt', 'second.pomchat'));
+  const withOffset = runJson([
+    'import-subs', secondProject, fixture('subs', 'multiline.srt'), '--offset', '0.5', '--json',
+  ]);
+  assert.equal(withOffset.ok, true);
+  assert.deepEqual(withOffset.speakers, ['A']);
+  assert.deepEqual(withOffset.speakersAdded, ['A']);
+  assert.equal(withOffset.durationSeconds, 3.2);
+  const secondDoc = JSON.parse(fs.readFileSync(secondProject, 'utf8'));
+  assert.deepEqual(secondDoc.content.map((item) => [item.start, item.end]), [[0.7, 1.9], [2.1, 3.2]]);
+  assert.equal(secondDoc.speakers.A.name, 'Speaker A');
+  assert.equal(secondDoc.content[0].speaker, 'A');
+});
+
+test('import-subs parses LRC intervals, multi-tags, same-time merges, --tail and --speaker', () => {
+  const firstProject = writeEmptyProject(path.join(tmpRoot, 'subs-lrc', 'default.pomchat'));
+  const defaultImport = runJson(['import-subs', firstProject, fixture('subs', 'sample.lrc'), '--json']);
+  assert.equal(defaultImport.format, 'lrc');
+  assert.equal(defaultImport.imported, 4);
+  assert.deepEqual(defaultImport.speakers, ['A']);
+  assert.equal(defaultImport.durationSeconds, 6);
+  assert.equal(defaultImport.valid, true);
+  assert.deepEqual(defaultImport.warnings, []);
+  const doc = JSON.parse(fs.readFileSync(firstProject, 'utf8'));
+  assert.deepEqual(doc.content.map((item) => [item.start, item.end, item.text]), [
+    [0.5, 1.5, 'First line **bold**'],
+    [1.5, 2, 'Repeated line'],
+    [2, 3, 'Line at two\n翻译第二行'],
+    [3, 6, 'Repeated line'],
+  ]);
+  assert.equal(doc.speakers.A.name, 'Speaker A');
+  assert.equal(doc.content[0].speaker, 'A');
+
+  const secondProject = writeEmptyProject(path.join(tmpRoot, 'subs-lrc', 'tail.pomchat'));
+  const tailImport = runJson([
+    'import-subs', secondProject, fixture('subs', 'sample.lrc'), '--tail', '1.5', '--speaker', '旁白', '--json',
+  ]);
+  assert.equal(tailImport.imported, 4);
+  assert.equal(tailImport.durationSeconds, 4.5);
+  assert.deepEqual(tailImport.speakers, ['S1']);
+  assert.deepEqual(tailImport.speakersAdded, ['S1']);
+  const tailDoc = JSON.parse(fs.readFileSync(secondProject, 'utf8'));
+  assert.deepEqual(tailDoc.content.map((item) => [item.start, item.end]), [[0.5, 1.5], [1.5, 2], [2, 3], [3, 4.5]]);
+  assert.equal(tailDoc.speakers.S1.name, '旁白');
+
+  const thirdProject = writeEmptyProject(path.join(tmpRoot, 'subs-lrc', 'offset.pomchat'));
+  const offsetImport = runJson([
+    'import-subs', thirdProject, fixture('subs', 'sample.lrc'), '--offset', '-0.75', '--json',
+  ]);
+  assert.equal(offsetImport.valid, true);
+  assert.ok(offsetImport.warnings.some((warning) => warning.code === 'SUBS_TIME_CLAMPED' && warning.path === 'lrc line 4'));
+  const offsetDoc = JSON.parse(fs.readFileSync(thirdProject, 'utf8'));
+  assert.equal(offsetDoc.content[0].start, 0);
+  assert.equal(offsetDoc.content[0].end, 0.75);
+});
+
+test('subtitle errors and option validation use clear codes and exit codes', () => {
+  const emptyProject = writeEmptyProject(path.join(tmpRoot, 'subs-errors', 'project.pomchat'));
+  const unchanged = fs.readFileSync(emptyProject, 'utf8');
+  const cases = [
+    [['import-subs', emptyProject, fixture('subs', 'missing.srt'), '--json'], 1, 'SUBS_NOT_FOUND'],
+    [['from-subs', fixture('subs', 'missing.srt'), '--json'], 1, 'SUBS_NOT_FOUND'],
+    [['import-subs', emptyProject, fixture('subs', 'empty.srt'), '--json'], 1, 'SUBS_EMPTY'],
+    [['from-subs', fixture('subs', 'empty.srt'), '-o', path.join(tmpRoot, 'subs-errors', 'empty'), '--json'], 1, 'SUBS_EMPTY'],
+    [['import-subs', emptyProject, fixture('subs', 'bad.srt'), '--json'], 1, 'SUBS_INVALID_FORMAT'],
+    [['from-subs', fixture('subs', 'bad.srt'), '-o', path.join(tmpRoot, 'subs-errors', 'bad'), '--json'], 1, 'SUBS_INVALID_FORMAT'],
+    [['from-subs', fixture('subs', 'bad.ass'), '-o', path.join(tmpRoot, 'subs-errors', 'badass'), '--json'], 1, 'SUBS_INVALID_FORMAT'],
+    [['from-subs', fixture('subs', 'inverted.srt'), '-o', path.join(tmpRoot, 'subs-errors', 'inverted'), '--json'], 1, 'SUBS_EMPTY'],
+    [['import-subs', path.join(tmpRoot, 'subs-errors', 'nope.pomchat'), fixture('subs', 'short.srt'), '--json'], 1, 'PROJECT_NOT_FOUND'],
+  ];
+  for (const [args, status, code] of cases) {
+    const json = runJson(args, { expectStatus: status });
+    assert.equal(json.ok, false, args.join(' '));
+    assert.equal(json.error.code, code, args.join(' '));
+  }
+  assert.equal(fs.readFileSync(emptyProject, 'utf8'), unchanged, 'failed imports must not touch the project');
+
+  const usageCases = [
+    ['import-subs', emptyProject, path.join(root, 'fixtures', 'subs', 'short.vtt'), '--json'],
+    ['from-subs', fixture('subs', 'short.txt'), '--json'],
+    ['import-subs', emptyProject, fixture('subs', 'short.srt'), '--speaker', '   ', '--json'],
+    ['import-subs', emptyProject, fixture('subs', 'short.srt'), '--offset', 'abc', '--json'],
+    ['import-subs', emptyProject, fixture('subs', 'short.srt'), '--tail', '0', '--json'],
+    ['import-subs', emptyProject, fixture('subs', 'short.srt'), '--tail', '-1', '--json'],
+    ['from-subs', fixture('subs', 'short.srt'), '-o', '', '--json'],
+    ['from-subs', fixture('subs', 'short.srt'), '--title', '   ', '--json'],
+    ['from-subs', fixture('subs', 'short.srt'), '--audio', '   ', '--json'],
+  ];
+  for (const args of usageCases) {
+    const json = runJson(args, { expectStatus: 2 });
+    assert.equal(json.ok, false, args.join(' '));
+    assert.equal(json.error.code, 'CLI_USAGE', args.join(' '));
+    assert.equal(json.command, args[0], args.join(' '));
+  }
+});
+
+test('from-subs scaffolds a valid project, copies audio, computes exportRange, and guards overwrite', () => {
+  const targetDir = path.join(tmpRoot, 'from-subs-out');
+  const result = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', targetDir, '--json']);
+  assert.equal(result.ok, true);
+  assert.equal(result.command, 'from-subs');
+  const project = path.join(targetDir, 'project.pomchat');
+  assert.equal(result.project, project);
+  assert.equal(result.projectPath, project);
+  assert.equal(result.title, 'from-subs-out');
+  assert.equal(result.format, 'srt');
+  assert.equal(result.imported, 1);
+  assert.deepEqual(result.speakers, ['A']);
+  assert.deepEqual(result.speakersAdded, ['A']);
+  assert.equal(result.durationSeconds, 0.6);
+  assert.deepEqual(result.exportRange, { start: 0, end: 0.8 });
+  assert.equal(result.audio, null);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.summary.contentCount, 1);
+  assert.equal(result.summary.durationInFrames, 24);
+  assert.equal(result.summary.durationSeconds, 0.8);
+  assert.ok(result.created.includes(project));
+  assert.ok(result.nextSteps.some((step) => /validate/.test(step)));
+  assert.ok(result.nextSteps.some((step) => /still/.test(step)));
+  assert.ok(result.nextSteps.some((step) => /render/.test(step)));
+  const doc = JSON.parse(fs.readFileSync(project, 'utf8'));
+  assert.equal(doc.projectTitle, 'from-subs-out');
+  assert.equal(doc.fps, 30);
+  assert.deepEqual(doc.dimensions, { width: 1280, height: 720 });
+  assert.equal(doc.content[0].text, 'Short **clip**');
+  assert.deepEqual(doc.content[0], {
+    start: 0, end: 0.6, speaker: 'A', type: 'text', text: 'Short **clip**', visible: true, clearBubblesBefore: false,
+  });
+  assert.equal(doc.speakers.A.name, 'Speaker A');
+  assert.equal(doc.audioPath, '');
+  assert.equal(doc.subtitleFormat, 'srt');
+  assert.equal(runJson(['validate', project, '--json']).valid, true);
+
+  const before = fs.readFileSync(project, 'utf8');
+  const conflict = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', targetDir, '--json'], { expectStatus: 1 });
+  assert.equal(conflict.error.code, 'CLI_TARGET_EXISTS');
+  assert.equal(fs.readFileSync(project, 'utf8'), before);
+  const replaced = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', targetDir, '--title', 'Replaced', '--replace', '--json']);
+  assert.equal(replaced.title, 'Replaced');
+  assert.equal(JSON.parse(fs.readFileSync(project, 'utf8')).projectTitle, 'Replaced');
+
+  const human = runCli(['from-subs', fixture('subs', 'short.srt'), '-o', path.join(tmpRoot, 'from-subs-human')]);
+  assert.match(human.stdout, /Created project:/);
+  assert.match(human.stdout, /Validation: OK/);
+  assert.match(human.stdout, /Next steps:/);
+
+  const fileTarget = path.join(tmpRoot, 'from-subs-file', 'custom.pomchat');
+  const fileResult = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', fileTarget, '--json']);
+  assert.equal(fileResult.projectPath, fileTarget);
+  assert.equal(fileResult.title, 'custom');
+
+  const audioTarget = path.join(tmpRoot, 'from-subs-audio');
+  const audioDemo = path.join(root, 'examples', 'demo', 'assets', 'demo-audio.m4a');
+  const withAudio = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', audioTarget, '--audio', audioDemo, '--json']);
+  assert.equal(withAudio.valid, true);
+  assert.equal(withAudio.audio.path, 'assets/demo-audio.m4a');
+  assert.equal(withAudio.audio.copied, true);
+  assert.ok(fs.existsSync(path.join(audioTarget, 'assets', 'demo-audio.m4a')));
+  assert.ok(withAudio.created.includes(path.join(audioTarget, 'assets', 'demo-audio.m4a')));
+  assert.ok(withAudio.exportRange.end >= 8 && withAudio.exportRange.end <= 8.1, `audio duration should extend exportRange, got ${withAudio.exportRange.end}`);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(audioTarget, 'project.pomchat'), 'utf8')).audioPath, 'assets/demo-audio.m4a');
+
+  const badProbeTarget = path.join(tmpRoot, 'from-subs-bad-audio');
+  const badProbe = runJson([
+    'from-subs', fixture('subs', 'short.srt'), '-o', badProbeTarget, '--audio', fixture('assets', 'sample.m4a'), '--json',
+  ]);
+  assert.equal(badProbe.valid, true);
+  assert.deepEqual(badProbe.exportRange, { start: 0, end: 0.8 });
+  assert.ok(badProbe.warnings.some((warning) => warning.code === 'SUBS_AUDIO_DURATION_UNKNOWN' && warning.path === 'audioPath'));
+  assert.equal(badProbe.audio.path, 'assets/sample.m4a');
+
+  const missingAudioTarget = path.join(tmpRoot, 'from-subs-missing-audio', 'project.pomchat');
+  const missingAudio = runJson([
+    'from-subs', fixture('subs', 'short.srt'), '-o', missingAudioTarget, '--audio', path.join(tmpRoot, 'nope.m4a'), '--json',
+  ], { expectStatus: 1 });
+  assert.equal(missingAudio.error.code, 'PROJECT_NOT_FOUND');
+  assert.equal(fs.existsSync(missingAudioTarget), false);
+});
+
+test('validate points empty/missing content at import-subs/from-subs when subtitles are referenced or present', () => {
+  const assDir = path.join(tmpRoot, 'guidance-ass');
+  fs.mkdirSync(assDir, { recursive: true });
+  const assProject = writeEmptyProject(path.join(assDir, 'project.pomchat'), { assPath: 'episode.ass' });
+  const assJson = runJson(['validate', assProject, '--json'], { expectStatus: 1 });
+  assert.equal(assJson.valid, false);
+  assert.equal(assJson.errors.length, 1);
+  assert.equal(assJson.errors[0].code, 'PROJECT_SUBTITLES_NOT_IMPORTED');
+  assert.equal(assJson.errors[0].path, 'content');
+  assert.match(assJson.errors[0].message, /import-subs/);
+  assert.match(assJson.errors[0].message, /from-subs/);
+
+  const siblingDir = path.join(tmpRoot, 'guidance-sibling');
+  fs.mkdirSync(siblingDir, { recursive: true });
+  fs.writeFileSync(path.join(siblingDir, 'episode.srt'), '1\n00:00:00,000 --> 00:00:01,000\nhi\n');
+  const siblingProject = writeEmptyProject(path.join(siblingDir, 'project.pomchat'));
+  const siblingJson = runJson(['validate', siblingProject, '--json']);
+  assert.equal(siblingJson.valid, true);
+  assert.equal(siblingJson.warnings.length, 1);
+  assert.equal(siblingJson.warnings[0].code, 'PROJECT_SUBTITLE_FILE_PRESENT');
+  assert.equal(siblingJson.warnings[0].path, 'content');
+  assert.match(siblingJson.warnings[0].message, /import-subs/);
+
+  const plainProject = writeEmptyProject(path.join(tmpRoot, 'guidance-plain', 'project.pomchat'));
+  const plainJson = runJson(['validate', plainProject, '--json']);
+  assert.equal(plainJson.valid, true);
+  assert.deepEqual(plainJson.errors, []);
+  assert.deepEqual(plainJson.warnings, []);
+
+  const missingField = path.join(tmpRoot, 'guidance-missing', 'project.pomchat');
+  fs.mkdirSync(path.dirname(missingField), { recursive: true });
+  fs.writeFileSync(missingField, JSON.stringify({
+    fps: 30, dimensions: { width: 640, height: 360 }, exportRange: { start: 0, end: 2 }, speakers: {}, assPath: 'ep.ass',
+  }, null, 2));
+  const missingJson = runJson(['validate', missingField, '--json'], { expectStatus: 1 });
+  assert.ok(missingJson.errors.some((error) => error.code === 'PROJECT_MISSING_FIELD' && error.path === 'content' && /import-subs/.test(error.message)));
+});
+
+test('from-subs output flows through validate -> info -> still -> short render', () => {
+  const target = path.join(tmpRoot, 'from-subs-render');
+  const created = runJson(['from-subs', fixture('subs', 'short.srt'), '-o', target, '--json']);
+  assert.equal(created.valid, true);
+  const project = created.projectPath;
+
+  const validation = runJson(['validate', project, '--json']);
+  assert.equal(validation.valid, true);
+  assert.equal(validation.summary.contentCount, 1);
+
+  const info = runJson(['info', project, '--json']);
+  assert.equal(info.valid, true);
+  assert.equal(info.fps, 30);
+  assert.equal(info.width, 1280);
+  assert.equal(info.height, 720);
+  assert.equal(info.durationInFrames, 24);
+  assert.deepEqual(info.exportRange, { start: 0, end: 0.8 });
+  assert.equal(info.contentCount, 1);
+  assert.equal(info.speakers.count, 1);
+  assert.equal(info.speakers.list[0].id, 'A');
+  assert.equal(info.speakers.list[0].name, 'Speaker A');
+
+  const stillPath = path.join(tmpRoot, 'from-subs-render-frame12.png');
+  const still = runJson(['still', project, '-o', stillPath, '--frame', '12', '--json']);
+  assert.equal(still.ok, true);
+  assert.equal(still.frame, 12);
+  assert.equal(still.requestedFrame, 12);
+  assert.equal(still.width, 1280);
+  assert.equal(still.height, 720);
+  assert.equal(still.fps, 30);
+  assert.equal(still.durationInFrames, 24);
+  assert.equal(fs.readFileSync(stillPath).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+
+  const videoPath = path.join(tmpRoot, 'from-subs-render-clip.mp4');
+  const render = runJson([
+    'render', project, '-o', videoPath, '--range', '0-0.4',
+    '--quality', 'fast', '--hardware', 'cpu', '--concurrency', '2', '--json',
+  ]);
+  assert.equal(render.ok, true);
+  assert.equal(render.success, true);
+  assert.equal(render.outputPath, videoPath);
+  assert.ok(fs.existsSync(videoPath) && fs.statSync(videoPath).size > 500);
+});
+
 // ---------------- exit codes / JSON discipline ----------------
 
 test('usage errors exit 2 with a single JSON error envelope', () => {

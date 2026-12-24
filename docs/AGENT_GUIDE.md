@@ -1,8 +1,8 @@
 # pomchat-cli Agent 指南
 
 面向需要独立出片的 AI agent 的浓缩操作手册。完整命令与行为见 [`../README.md`](../README.md)，契约细节见
-[`decisions/07-agent-cli-schema.md`](decisions/07-agent-cli-schema.md)，架构与坑见
-[`DEVELOPMENT.md`](DEVELOPMENT.md)。
+[`decisions/07-agent-cli-schema.md`](decisions/07-agent-cli-schema.md)、
+[`decisions/09-subtitle-import.md`](decisions/09-subtitle-import.md)，架构与坑见 [`DEVELOPMENT.md`](DEVELOPMENT.md)。
 
 ## 1. 固定工作流
 
@@ -22,9 +22,39 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
 ```
 
-耗时参考（Windows x64 / Node 24.22.1）：`schema`/`validate`/`info`/`init` 约 0.3–0.5s；
+耗时参考（Windows x64 / Node 24.22.1）：`schema`/`validate`/`info`/`init`/`from-subs`/`import-subs` 约 0.3–0.5s；
 `still` 约 2–5s（首次含 bundle/浏览器准备更慢）；8s 1280x720 demo `render` 约 6s（NVENC），
 2.4s 320x180 CPU 片段约 4s。先 `render --range 0-1` 做快速冒烟，再整片渲染。
+
+### 从字幕开始（用户只给 `.ass` / `.srt` / `.lrc` 时不要手写 `.pomchat`）
+
+```bash
+# 只有字幕：生成 30fps / 1280x720 完整工程（默认 ./pomchat-project/project.pomchat；-o 可指定目录或 .pomchat 文件）
+node bin/pomchat.mjs from-subs subtitles.srt -o my-video --title "My Video" --json
+
+# 字幕 + 音频：复制到 my-video/assets/、探测时长，自动把 exportRange.end 扩到 max(字幕末+0.2s, 音频时长)
+node bin/pomchat.mjs from-subs subtitles.ass -o my-video --audio voice.m4a --force --json
+
+# 已有工程只替换字幕（非空 content 需 --replace；speakers 合并复用已有，新材料自动加入）
+node bin/pomchat.mjs import-subs my-video/project.pomchat subtitles.srt --replace --json
+node bin/pomchat.mjs import-subs my-video/project.pomchat captions.lrc --speaker Narrator --tail 2.5 --json
+
+# 之后照常 validate → info → still --frame → render
+node bin/pomchat.mjs validate my-video/project.pomchat --json
+node bin/pomchat.mjs info my-video/project.pomchat --json
+```
+
+- **时间**：毫秒精度；`--offset <sec>` 整体平移（可负；start<0 夹到 0 并 `SUBS_TIME_CLAMPED` warning，end<=0
+  丢弃）；LRC 最后一条持续 `--tail <sec>`（默认 3s），同一开始时间的多行（原文+译文）合并为一条。
+- **说话人**：ASS 优先 Name（空/`Default`/纯数字回退 Style），SRT/LRC 用 `--speaker` 或默认 `Speaker A`（id `A`）；
+  同名合并；新说话人 id 取 ASCII 标签或 `S1/S2…`，不写 style 用组合默认样式，side 按新增顺序 left/right 交替。
+- **文本**：去掉 ASS `{...}` 标签、`\N`/`\n`→换行、`\h`→空格；SRT 去掉 `<i>/<b>/<font>` 等标签并保留多行；
+  保留 `**Markdown**`。ASS 样式/定位/特效、SRT 颜色、LRC 逐字高亮**不保留**。
+- **坑**：支持 `.ass`/`.srt`/`.lrc`（不含 `.ssa`/`.vtt`，其他扩展名 `CLI_USAGE` 退出 2）；仅 UTF-8；
+  已有非空 content 未 `--replace` → `CLI_CONTENT_EXISTS`；目标工程/同名音频已存在未 `--force` →
+  `CLI_TARGET_EXISTS`；`from-subs` 模板固定 1280x720/30fps（需要其他尺寸/fps 生成后编辑工程）；
+  `import-subs` 不改 `exportRange`，超出时记 `SUBS_CONTENT_BEYOND_EXPORT_RANGE` warning；音频探测失败记
+  `SUBS_AUDIO_DURATION_UNKNOWN` 并回退字幕末+0.2s。
 
 ## 2. 最小工程与常用字段
 
@@ -83,6 +113,10 @@ node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
   `PROJECT_AUDIO_VIZ_NO_AUDIO`（path `background.slides[i]`），渲染为静音基线。
 - **不检查**：content/slide 时间是否落在 `exportRange` 内；远程 URL 可达性。`validate` 通过不保证一定渲染
   成功（网络、字体、编码器仍可能失败），但有 error 时不要直接渲染。
+- **字幕引导**：`content[]` 为空且 `assPath` 非空 → error `PROJECT_SUBTITLES_NOT_IMPORTED`（退出 1，消息给出
+  `import-subs`/`from-subs` 命令）；`content` 字段缺失时 `PROJECT_MISSING_FIELD` 消息追加同样引导；`content[]`
+  为空、无 `assPath` 但工程目录顶层有 `.ass/.srt/.lrc` → warning `PROJECT_SUBTITLE_FILE_PRESENT`（仍退出 0）。
+  既无 `assPath` 也无字幕文件时空 content 仍合法。修法：用 `import-subs` 导入或 `from-subs` 重建工程。
 - `info` 对字段非法但可解析的工程仍退出 0（`valid:false` + `errors`），适合在修复过程中查看归一化后的
   fps/尺寸/时长/导出字段。
 - `clearBubblesBefore: true` 会清掉当前所有活动气泡（**包括更早的注释气泡**）；需要气泡轮换时优先用
@@ -114,6 +148,9 @@ node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
 | 退出 1 `CLI_OUTPUT_WRITE_FAILED` | `schema --out` 写入失败（如目标路径是目录/无权限） |
 | 退出 1 `PROJECT_NOT_FOUND` / `PROJECT_INVALID_JSON` / `PROJECT_INVALID_SHAPE` | 工程路径/内容问题；`validate` 会以校验报告形状返回 |
 | 退出 1 `PROJECT_MISSING_AUDIO` | 本地 `audioPath` 不存在；改为空串（静音）或提供文件 |
+| 退出 1 `SUBS_NOT_FOUND` / `SUBS_EMPTY` / `SUBS_INVALID_FORMAT` | 字幕文件不可读 / 空或全部条目被丢弃 / 不是合法 ASS/SRT/LRC；检查内容或重新导出字幕 |
+| 退出 1 `CLI_CONTENT_EXISTS` | `import-subs` 目标已有非空 content；加 `--replace` 或换工程 |
+| 退出 1 `PROJECT_SUBTITLES_NOT_IMPORTED` | `content[]` 为空但 `assPath` 非空；用 `import-subs` 导入字幕 |
 | 退出 130 `EXPORT_CANCELLED` | 收到 SIGINT/SIGTERM；非故障 |
 | 渲染失败 `RENDER_FAILED` | 看 `error.message`（常含 worker 日志）；先试 `still` 缩小问题，或 `--hardware cpu` |
 | 无浏览器 / 首次很慢 | 运行 `doctor --ensure-browser` 预下载，或设置 `POMCHAT_BROWSER_EXECUTABLE` |

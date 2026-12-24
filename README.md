@@ -30,6 +30,8 @@ npm link
 | 命令 | 作用 | 是否启动浏览器/渲染 | 主要选项 |
 | --- | --- | --- | --- |
 | `init [<dir-or-file>]` | 生成最小完整可校验工程 | 否 | `--name` `--audio` `--force` `--json` |
+| `import-subs <project> <subtitle>` | 解析 ASS/SRT/LRC 写入工程 `content[]` 并合并 `speakers` | 否 | `--replace` `--speaker` `--offset` `--tail` `--json` |
+| `from-subs <subtitle>` | 从字幕一条命令生成完整可渲染工程（可选复制音频） | 否（`--audio` 用 ffprobe 探测时长） | `-o` `--audio` `--title` `--speaker` `--offset` `--tail` `--force`/`--replace` `--json` |
 | `validate <project>` | 纯静态校验，一次收集全部 errors/warnings | 否 | `--json` |
 | `info <project>` | 工程摘要（时长/帧数/字幕/说话人/图层/导出字段） | 否 | `--json` |
 | `schema` | 输出自包含 JSON Schema（draft 2020-12） | 否 | `--out <file>` `--json` |
@@ -43,16 +45,21 @@ npm link
 
 | 选项 | 适用命令 | 说明 |
 | --- | --- | --- |
-| `-o, --output <file>` | `render` `still` | 输出文件；父目录自动创建；同目录写临时 `.part` 后原子替换 |
+| `-o, --output <file>` | `render` `still` `from-subs` | 输出文件（`render`/`still`，父目录自动创建、`.part` 原子替换）；`from-subs` 的目标目录或工程文件路径 |
 | `--time <seconds>` | `still` | 导出区间内的秒数（默认 0）；`frame = clamp(round(time×fps), 0, 末帧)` |
 | `--frame <n>` | `still` | 精确 composition 帧号（整数 ≥ 0），与 `--time` 互斥；越界报 `CLI_TIME_OUT_OF_RANGE` |
 | `--range <start-end>` | `render` `still` | 覆盖工程 `exportRange`（秒，如 `1-3.5`）；`still` 的 `--time` 相对区间起点 |
 | `--quality fast\|balance\|high` | `render` | 覆盖 `exportQuality`（crf 28/20/14，preset fast/veryfast/ultrafast） |
 | `--hardware auto\|gpu\|cpu` | `render` | 覆盖 `exportHardware`；失败按上游策略回退 |
 | `--concurrency <n>` | `render` | 正整数，覆盖并发帧渲染数（并行分段时被夹取到每段上限） |
-| `--name <title>` | `init` | 设置 `projectTitle`；缺省取目标目录/文件名；空白报 `CLI_INVALID_OPTION`（退出 1） |
-| `--audio <path>` | `init` | 校验源文件存在并复制到 `<project>/assets/<basename>`，写入相对 `audioPath` |
-| `--force` | `init` | 允许覆盖已有工程文件/同名音频资产（默认报 `CLI_TARGET_EXISTS`，退出 1） |
+| `--name <title>` | `init`（`from-subs` 为 `--title` 别名） | 设置 `projectTitle`；缺省取目标目录/文件名；`init` 空白报 `CLI_INVALID_OPTION`（退出 1），`from-subs` 空白报 `CLI_USAGE`（退出 2） |
+| `--title <title>` | `from-subs` | 设置 `projectTitle`；缺省取目标目录/文件名 |
+| `--audio <path>` | `init` `from-subs` | 校验源文件存在并复制到 `<project>/assets/<basename>`，写入相对 `audioPath`；`from-subs` 另用 ffprobe 探测时长扩展 `exportRange` |
+| `--force` | `init` `from-subs` | 允许覆盖已有工程文件/同名音频资产（默认报 `CLI_TARGET_EXISTS`，退出 1） |
+| `--replace` | `import-subs` `from-subs` | `import-subs`：允许覆盖已有非空 `content[]`（默认 `CLI_CONTENT_EXISTS`，退出 1）；`from-subs`：`--force` 的别名 |
+| `--speaker <name>` | `import-subs` `from-subs` | SRT/LRC 单说话人名字（默认 `Speaker A`→id `A`）；ASS 强制所有行使用该说话人 |
+| `--offset <sec>` | `import-subs` `from-subs` | 整体平移字幕时间（可负；平移后 start<0 夹到 0 并 warning，end<=0 丢弃） |
+| `--tail <sec>` | `import-subs` `from-subs` | LRC 最后一条持续秒数（默认 3，必须 > 0；ASS/SRT 忽略） |
 | `--out <file>` | `schema` | 写 Schema 文件（自动建父目录）；失败报 `CLI_OUTPUT_WRITE_FAILED`（退出 1） |
 | `--ensure-browser` | `doctor` | 缺失时下载 Remotion 托管 Chrome Headless Shell |
 | `--json` | 全部 | stdout 只输出单个 JSON 对象；可放在子命令前、后或中间 |
@@ -85,6 +92,39 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 # 7) 出片（--range 可只渲染片段做快速验证）
 node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
 ```
+
+### 从字幕（ASS/SRT/LRC）直接出片
+
+不用手写 `.pomchat`：`from-subs` 一条命令把字幕变成完整工程（30fps / 1280x720、模板默认导出字段，
+`exportRange = [0, ceilMs(max(字幕结束+0.2s, 音频时长))]`），再走同一条 `validate → info → still → render`：
+
+```bash
+# 1) 只有字幕文件 → 生成 <dir>/project.pomchat（目录模式；也可 -o out.pomchat 指定文件）
+node bin/pomchat.mjs from-subs subtitles.srt -o my-video --title "My Video" --json
+
+# 2) 有字幕 + 音频 → 复制音频到 my-video/assets/，探测时长并扩展 exportRange
+node bin/pomchat.mjs from-subs subtitles.ass -o my-video --audio voice.m4a --title "My Video" --force --json
+
+# 3) 已有工程只换字幕：把字幕解析进 content[] 并合并 speakers（已有非空 content 需 --replace）
+node bin/pomchat.mjs import-subs my-video/project.pomchat subtitles.srt --replace --json
+node bin/pomchat.mjs import-subs my-video/project.pomchat captions.lrc --speaker Narrator --tail 2.5 --json
+
+# 4) 之后照常校验/抽帧/出片
+node bin/pomchat.mjs validate my-video/project.pomchat --json
+node bin/pomchat.mjs info my-video/project.pomchat --json
+node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30 --json
+node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
+```
+
+- 支持 `.ass`（`[Events]` 的 `Format`/`Dialogue`；忽略 `Comment:`；去掉 `{\...}` 标签；`\N/\n`→换行、`\h`→空格；
+  说话人优先 Name，空/`Default`/纯数字回退 Style）、`.srt`（多行、`,`/`.` 毫秒、剥离 `<i>/<b>/<font>` 标签）、
+  `.lrc`（`[mm:ss.xx]`/`.xxx` 多标签展开、忽略元数据、同起点多行合并、最后一条用 `--tail`）。
+- 说话人自动合并：已有 speaker 按 id/name 复用；新说话人 id 取 ASCII 标签或 `Speaker A`→`A`、否则 `S1/S2…`，
+  不写 style 由组合默认样式兜底，`side` 按新增顺序 left/right 交替。
+- 扩展名不支持/缺参数/非法 `--speaker`/`--offset`/`--tail`/空 `--title`/空 `-o` 报 `CLI_USAGE`（退出 2）；
+  字幕缺失 `SUBS_NOT_FOUND`、空字幕 `SUBS_EMPTY`、格式错 `SUBS_INVALID_FORMAT`、已有 content 未 `--replace`
+  `CLI_CONTENT_EXISTS`、目标已存在未 `--force` `CLI_TARGET_EXISTS`（均退出 1）。完整规则见
+  [`docs/decisions/09-subtitle-import.md`](./docs/decisions/09-subtitle-import.md)。
 
 ### 最短可跑示例
 
@@ -138,7 +178,10 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   （有 `audio-viz` 图层但无音频，warning，path 精确到 `background.slides[i]`）。CLI 侧：
   `CLI_USAGE`（2）、`EXPORT_CANCELLED`（130）、`CLI_INVALID_OPTION` 是退出 1 特例（`init` 空白 `--name`/
   目标为目录等；其余非法选项值走 `CLI_USAGE` 退出 2）、`CLI_MISSING_OUTPUT` 仅在直接调用核心 API 时出现
-  （CLI 缺 `-o` 是 `CLI_USAGE` 退出 2）。
+  （CLI 缺 `-o` 是 `CLI_USAGE` 退出 2）。字幕相关：`SUBS_NOT_FOUND` / `SUBS_INVALID_FORMAT` / `SUBS_EMPTY` /
+  `CLI_CONTENT_EXISTS`（`import-subs` 未 `--replace`）、`PROJECT_SUBTITLE_FILE_PRESENT`（warning）、
+  `SUBS_CONTENT_BEYOND_EXPORT_RANGE` / `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_SKIPPED_*` / `SUBS_TIME_CLAMPED`
+  （warning）。
 - **资源路径**：`audioPath`、`background.image`、`background.slides[].image`、`speakers.*.avatar`、
   `fontPresets.*.filePath` 以及 `content[].text` 中的 Markdown 图片相对路径，一律相对 `.pomchat` 所在目录
   解析；也接受绝对路径、`file://`、`http(s)://`、`data:`（`blob:` 不支持）。**移动工程要连同资源一起移动**。
@@ -160,6 +203,25 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   已存在工程文件或同名资产且未传 `--force` → `CLI_TARGET_EXISTS`（退出 1），不写任何文件。写入后自动
   执行校验，JSON 字段：`project`、`title`、`created`、`audio:{path,source,copied}|null`、`valid`、`errors`、
   `warnings`、`summary`、`nextSteps`。
+- **`import-subs <project> <subtitle.ass|.srt|.lrc>`**：解析字幕为 `content[]`（每项
+  `{start,end,speaker,type:"text",text,visible:true,clearBubblesBefore:false}`，按 `start,end` 排序）并合并
+  `speakers`；**只改 content 与 speakers**，不改 `exportRange`/`assPath`/已有 speaker 样式。已有非空 content
+  默认报 `CLI_CONTENT_EXISTS`（退出 1，文件不变），`--replace` 才覆盖；空 content/缺失可直接导入。JSON：
+  `{ok:true, command:"import-subs", project, subtitle, format, imported, speakers, speakersAdded, durationSeconds,
+  replaced, exportRange, warnings, valid, errors, summary}`（`warnings` 含解析警告、超出 exportRange 警告与写入后
+  validate warnings）。异常条目丢弃并 warning（`SUBS_SKIPPED_INVALID_CUE`/`SUBS_SKIPPED_INVALID_TIME`/
+  `SUBS_SKIPPED_EMPTY_TEXT`/`SUBS_TIME_CLAMPED`），无可用条目报 `SUBS_EMPTY`（退出 1）；文件缺失
+  `SUBS_NOT_FOUND`、格式错 `SUBS_INVALID_FORMAT`（均退出 1）；扩展名不是 `.ass/.srt/.lrc` 报 `CLI_USAGE`（退出 2）。
+- **`from-subs <subtitle.ass|.srt|.lrc>`**：用 init 模板（30fps / 1280x720 / 默认导出字段）生成完整工程；
+  `-o` 目标解析与 `init` 相同（省略 → `./pomchat-project/project.pomchat`；非 `.pomchat`/`.json` 结尾为目录模式
+  `<dir>/project.pomchat`；文件模式按路径写入）。`--title`（`--name` 别名）缺省取目标名；`--audio` 复制到
+  `<project>/assets/<basename>` 并写入 `audioPath`；`exportRange.end = ceilMs(max(字幕最大 end + 0.2s, 音频时长))`
+  （音频用 ffprobe `format.duration`→audio stream→任意 stream 顺序探测；失败 warning
+  `SUBS_AUDIO_DURATION_UNKNOWN` 并回退字幕 end+0.2s）。`subtitleFormat` 写实际格式，`assPath` 为空。写入后
+  自动 validate。防覆盖：目标工程/同名音频已存在且无 `--force`（`--replace` 别名）→ `CLI_TARGET_EXISTS`（退出 1）；
+  `--audio` 源缺失 → `PROJECT_NOT_FOUND`。JSON 含 `project`、`projectPath`、`title`、`subtitle`、`format`、
+  `audio:{path,source,copied}|null`、`created`、`imported`、`speakers`、`speakersAdded`、`durationSeconds`、
+  `exportRange`、`valid`、`errors`、`warnings`、`summary`、`nextSteps`。
 - **`validate <project>`**：纯静态（不启动浏览器、不 bundle、不渲染、不联网、不下载头像）。校验必填字段/
   类型/枚举/数值范围/时间倒挂（`end <= start`，含 `exportRange`、content、slides）/未知 speaker（隐式
   `ANNOTATION` 除外）/颜色/本地资源存在性；一次收集全部问题。输出
@@ -174,6 +236,10 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
     （path 为 `background.slides[i]`）。
   - 不检查 content/slide 时间是否落在 `exportRange` 内（上游允许时间轴超出裁剪区间）；不探测远程 URL
     可达性（含 Markdown 内联图片 `http(s)` 地址）。
+  - **字幕引导**：`content[]` 为空且 `assPath` 非空 → error `PROJECT_SUBTITLES_NOT_IMPORTED`（`path:"content"`，
+    退出 1），消息指向 `pomchat import-subs` / `pomchat from-subs`；`content` 缺失时在 `PROJECT_MISSING_FIELD`
+    消息后追加同样引导；`content[]` 为空、无 `assPath` 但工程目录顶层有 `.ass/.srt/.lrc` 文件 → warning
+    `PROJECT_SUBTITLE_FILE_PRESENT`（退出 0）。既无 `assPath` 也无字幕文件时空 content 仍合法（兼容既有工程）。
 - **`info <project>`**：不渲染的工程摘要：标题、分辨率、fps、`exportRange`、时长/帧数（与 composition 同
   规则）、字幕条数、说话人名单、图层统计（image/text/audioViz）、背景类型（none/image/gif/video）、音频与
   audio-viz、导出归一化字段、errors/warnings。字段非法但 JSON 可解析为对象时仍输出摘要、`valid:false`、
@@ -217,17 +283,16 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
 验证脚本（耗时为本机 Windows x64 / Node 24.22.1 参考值，随 CPU 与缓存变化；多数脚本含真实渲染）：
 
 ```bash
-npm test              # CLI 契约测试（28 项，scripts/test-cli.mjs，约 18s；需先 npm run build）
+npm test              # CLI 契约测试（35 项，scripts/test-cli.mjs，约 34s；含字幕导入/from-subs 真渲染；先 npm run build）
 npm run smoke         # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
 npm run smoke:parity  # 上游能力回归（5 个样例 + mov-alpha/webm-alpha + 单/双段一致性，约 50s）
 npm run smoke:cancel  # 核心取消 API（预取消/渲染中/静帧/并行/取消后再渲染）
 npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约 46s，清空重建 .tmp/qa/acceptance）
 ```
 
-> 现有实测记录（2026-12-24）：`npm test` 28/28 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
-> `npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过。文档整合轮只重跑了轻量命令与少量
-> `still`，未重跑 `render`/上述重脚本（render 耗时引用既有实测：demo 8s 约 6s，2.4s/320x180 CPU 片段
-> 约 4s）。
+> 现有实测记录（2026-12-24）：`npm test` 35/35 通过（字幕导入/from-subs 加入后新增 7 项，含一次真实
+> `still` + 0.4s 短 `render`）；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；`npm run smoke:parity` 5 个样例 +
+> alpha + 单双段一致性全部通过。`render` 耗时引用实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
 
 ## 环境变量与缓存
 
@@ -249,8 +314,9 @@ npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约
   实机验证；Linux 下 Remotion 4.0.550 已无条件传入 `--no-sandbox`（代码核查，未实机跑）。
 - **`still --transparent` 未实现**：静帧始终不透明；透明输出请用 `render -o out.mov` / `-o out.webm`。
 - **导出日志文件未移植**：`exportLogEnabled` 不写 `~/.config` 日志，诊断只在返回值/JSON 中。
-- **桌面端功能不在范围**：编辑/预览 UI、ASS 导入（`assPath` 被忽略，`content` 才是渲染数据源）、
-  资源导入/迁移、biliup 投稿等。
+- **桌面端功能不在范围**：编辑/预览 UI、资源导入/迁移、biliup 投稿等。`assPath` 仍不直接解析（`content` 才是
+  渲染数据源），但 ASS/SRT/LRC 可用 `import-subs` / `from-subs` 转成 `content[]`；只保留文本、时间与说话人，
+  ASS 样式/定位/特效/绘图不保留，SRT 标签剥离，LRC 按行时间生成区间（不支持逐字高亮）；仅 UTF-8。
 - **并行分段**：仅工程显式 `exportParallelSegments:true` 且非 alpha 时启用，默认关闭；现有 16s 对比
   双 worker 略慢于单 worker，性能收益强依赖负载；分段 B 与单段存在有损编码级差异（SSIM ≥ 0.9977）。
 - **校验边界**：`validate` 不检查 content/slide 时间是否在 `exportRange` 内，不探测远程 URL，不保证渲染
@@ -262,6 +328,7 @@ npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约
 ```
 bin/pomchat.mjs         CLI 启动器（检查 dist/cli.js 后 import）
 src/cli/                参数解析、命令分发、进度/摘要/JSON 输出、SIGINT/SIGTERM → AbortSignal 接线
+                        + subtitles.ts（ASS/SRT/LRC 零依赖解析器）、subtitle-commands.ts（import-subs/from-subs）
 src/core/               Node 侧导出管线：
                         project / export / parallel / worker / media-prep / media-server /
                         static-frames / audio-viz / remote-assets / binaries / paths / doctor
@@ -273,7 +340,7 @@ src/fontPresets.ts      上游字体预设工具
 src/utils/              头像占位符
 examples/demo/          合成样例工程与素材
 examples/parity/        上游能力回归样例（字体/背景视频/GIF/多轨/Markdown 图片）
-fixtures/               测试用工程与资源（valid / invalid / render / assets）
+fixtures/               测试用工程与资源（valid / invalid / render / assets / subs 字幕样例）
 scripts/                build / smoke / make-example / test-cli / qa-acceptance / smoke-parity / smoke-cancel
 docs/                   DEVELOPMENT.md、AGENT_GUIDE.md 与 decisions/NN-*.md
 ```

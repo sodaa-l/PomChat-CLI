@@ -1,4 +1,5 @@
 // `pomchat init`: scaffold a minimal, complete, valid `.pomchat` project.
+// The template/audio helpers are shared with `pomchat from-subs`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ProjectError } from './project.js';
@@ -26,6 +27,13 @@ export interface InitResult {
   nextSteps: string[];
 }
 
+export interface InstalledAudio {
+  audio: { path: string; source: string; copied: boolean };
+  audioPath: string;
+  /** Destination asset path when the file was copied, otherwise null. */
+  createdPath: string | null;
+}
+
 export const DEFAULT_INIT_TARGET = 'pomchat-project';
 export const DEFAULT_INIT_FILENAME = 'project.pomchat';
 
@@ -40,9 +48,14 @@ export const resolveInitTarget = (target?: string): { projectFilePath: string; p
   return { projectFilePath: path.join(projectDir, DEFAULT_INIT_FILENAME), projectDir, directoryMode: true };
 };
 
-const buildMinimalProject = (title: string, audioPath: string) => ({
+/** Minimal complete project skeleton (defaults mirrored from init/loadProject); speakers/content empty. */
+export const buildProjectTemplate = (options: {
+  title: string;
+  audioPath?: string;
+  exportRange?: { start: number; end: number };
+}): Record<string, any> => ({
   projectId: 'pomchat-project',
-  projectTitle: title,
+  projectTitle: options.title,
   fps: 30,
   dimensions: { width: 1280, height: 720 },
   chatLayout: { ...DEFAULT_CHAT_LAYOUT },
@@ -54,10 +67,10 @@ const buildMinimalProject = (title: string, audioPath: string) => ({
     position: 'center',
     slides: [],
   },
-  audioPath,
+  audioPath: options.audioPath ?? '',
   assPath: '',
   subtitleFormat: 'ass',
-  exportRange: { start: 0, end: 6 },
+  exportRange: options.exportRange ? { ...options.exportRange } : { start: 0, end: 6 },
   exportRangeCustomized: false,
   exportQuality: 'balance',
   exportHardware: 'auto',
@@ -68,7 +81,61 @@ const buildMinimalProject = (title: string, audioPath: string) => ({
   filenameTemplate: '{title}',
   customFilename: '',
   fontPresets: {},
-  speakers: {
+  speakers: {},
+  content: [],
+});
+
+/** Refuse to overwrite an existing project file/directory unless --force was passed. */
+export const assertProjectFileWritable = (projectFilePath: string, force: boolean): void => {
+  if (!fs.existsSync(projectFilePath)) return;
+  if (fs.statSync(projectFilePath).isDirectory()) {
+    throw new ProjectError(`Cannot write project file: a directory exists at ${projectFilePath}.`, 'CLI_INVALID_OPTION');
+  }
+  if (!force) {
+    throw new ProjectError(`Project file already exists: ${projectFilePath}. Pass --force to overwrite.`, 'CLI_TARGET_EXISTS');
+  }
+};
+
+/**
+ * Validate the --audio source, copy it to `<projectDir>/assets/<basename>` and return the
+ * metadata used in JSON output. Same conflict rules/messages as `init`.
+ */
+export const installAudioAsset = (projectDir: string, audio: string | undefined, force: boolean): InstalledAudio => {
+  if (audio === undefined) {
+    throw new ProjectError('installAudioAsset requires an audio path.', 'CLI_INVALID_OPTION');
+  }
+  const source = path.resolve(audio);
+  let sourceIsFile = false;
+  try {
+    sourceIsFile = fs.statSync(source).isFile();
+  } catch {
+    sourceIsFile = false;
+  }
+  if (!sourceIsFile) {
+    throw new ProjectError(`Audio file not found: ${source}`, 'PROJECT_NOT_FOUND');
+  }
+  const dest = path.join(projectDir, 'assets', path.basename(source));
+  const sameFile = path.resolve(dest) === source;
+  let createdPath: string | null = null;
+  if (!sameFile) {
+    if (fs.existsSync(dest) && !force) {
+      throw new ProjectError(`Audio asset already exists: ${dest}. Pass --force to overwrite.`, 'CLI_TARGET_EXISTS');
+    }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(source, dest);
+    createdPath = dest;
+  }
+  const audioPath = `assets/${path.basename(source)}`;
+  return {
+    audio: { path: audioPath, source, copied: !sameFile },
+    audioPath,
+    createdPath,
+  };
+};
+
+const buildMinimalProject = (title: string, audioPath: string) => {
+  const document = buildProjectTemplate({ title, audioPath });
+  document.speakers = {
     A: {
       name: 'Speaker A',
       avatar: '',
@@ -98,8 +165,8 @@ const buildMinimalProject = (title: string, audioPath: string) => ({
         fontSize: 24,
       },
     },
-  },
-  content: [
+  };
+  document.content = [
     {
       start: 0.5,
       end: 2.8,
@@ -118,8 +185,9 @@ const buildMinimalProject = (title: string, audioPath: string) => ({
       visible: true,
       clearBubblesBefore: false,
     },
-  ],
-});
+  ];
+  return document;
+};
 
 export const initProject = (options: InitOptions = {}): InitResult => {
   const { projectFilePath, projectDir, directoryMode } = resolveInitTarget(options.target);
@@ -132,42 +200,17 @@ export const initProject = (options: InitOptions = {}): InitResult => {
     : path.basename(projectFilePath, path.extname(projectFilePath));
   const title = options.title?.trim() || defaultTitle || 'PomChat Project';
 
-  if (fs.existsSync(projectFilePath)) {
-    if (fs.statSync(projectFilePath).isDirectory()) {
-      throw new ProjectError(`Cannot write project file: a directory exists at ${projectFilePath}.`, 'CLI_INVALID_OPTION');
-    }
-    if (!options.force) {
-      throw new ProjectError(`Project file already exists: ${projectFilePath}. Pass --force to overwrite.`, 'CLI_TARGET_EXISTS');
-    }
-  }
+  assertProjectFileWritable(projectFilePath, options.force === true);
 
   let audio: InitResult['audio'] = null;
   let audioPath = '';
   const created: string[] = [];
 
   if (options.audio !== undefined) {
-    const source = path.resolve(options.audio);
-    let sourceIsFile = false;
-    try {
-      sourceIsFile = fs.statSync(source).isFile();
-    } catch {
-      sourceIsFile = false;
-    }
-    if (!sourceIsFile) {
-      throw new ProjectError(`Audio file not found: ${source}`, 'PROJECT_NOT_FOUND');
-    }
-    const dest = path.join(projectDir, 'assets', path.basename(source));
-    const sameFile = path.resolve(dest) === source;
-    if (!sameFile) {
-      if (fs.existsSync(dest) && !options.force) {
-        throw new ProjectError(`Audio asset already exists: ${dest}. Pass --force to overwrite.`, 'CLI_TARGET_EXISTS');
-      }
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(source, dest);
-      created.push(dest);
-    }
-    audioPath = `assets/${path.basename(source)}`;
-    audio = { path: audioPath, source, copied: !sameFile };
+    const installed = installAudioAsset(projectDir, options.audio, options.force === true);
+    audio = installed.audio;
+    audioPath = installed.audioPath;
+    if (installed.createdPath) created.push(installed.createdPath);
   }
 
   fs.mkdirSync(projectDir, { recursive: true });

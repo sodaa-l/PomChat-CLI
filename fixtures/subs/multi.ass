@@ -1,0 +1,11 @@
+[Script Info]
+Title: PomChat CLI test subtitles
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,This comment must be ignored
+Dialogue: 0,0:00:00.10,0:00:01.20,Default,Alice,0,0,0,,{\b1}Hello{\b0}\NSecond line\h!
+Dialogue: 0,0:00:01.30,0:00:02.10,CommentStyle,123,0,0,0,,Numeric name falls back to style
+Dialogue: 0,0:00:02.20,0:00:03.00,Default,Default,0,0,0,,Default name uses style
+Dialogue: 0,0:00:03.10,0:00:03.90,Default,Alice,0,0,0,,Back to **Alice**
