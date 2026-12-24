@@ -1,6 +1,6 @@
 # 12 气泡长图 snapshot（无头渲染引擎 + `ui.bubbleSnapshot*` 样式字段）
 
-- 状态：已采纳（第三阶段；snapshot 引擎/样式目录/测试已落地，**CLI index 已注册 `pomchat snapshot`、`--help`/`--json` 契约、`NOTICE` 与 README/AGENT_GUIDE/DEVELOPMENT/STYLE_REFERENCE 已由集成者合入（2026-12-25）**）
+- 状态：已采纳（第三阶段；已完成集成，功能 commit `733ed34`：CLI `pomchat snapshot`、样式目录 141 字段、样式参考/文档/QA 脚本均已同步）
 - 日期：2026-12-25
 - 相关：`src/snapshot/**`、`src/core/snapshot.ts`、`src/core/worker.ts`（snapshot job）、`src/core/export.ts`（`runWorkerExport`/取消）、`src/cli/snapshot-commands.ts`、`src/schema/style-catalog.ts`、`src/schema/project-schema.ts`、`src/core/validate.ts`、`src/core/style.ts`、`scripts/test-snapshot.mjs`、`scripts/smoke-snapshot.mjs`、`fixtures/snapshot/**`
 - 上游来源：`AlanWanco/PomChat` commit `6c0fe5e0bf851916520bb36eb3742564678f2af3`（v0.7.3，MIT），只读克隆于 `.tmp/snapshot-upstream/PomChat`（结束后删除）
@@ -59,12 +59,12 @@
 - `project-schema.ts`：`ui.properties` 增加 10 个字段（类型/枚举/范围/颜色 pattern/默认/中文说明由目录生成）；顶层 24 props / 11 `$defs` 不变，`ui.additionalProperties: true` 不变。
 - `validate.ts`：`ui.bubbleSnapshot*` 按目录校验（类型/范围/枚举/颜色），从 `UI_ONLY_KEYS` 移除（不再报 `PROJECT_UI_ONLY_FIELD`）；`ui.bubbleSnapshotCustomBackgroundImage` 本地文件缺失报 `PROJECT_MISSING_ASSET` warning；`ui.` 下以 `bubbleSnapshot` 开头的未知键报 `PROJECT_UNKNOWN_STYLE_FIELD`（带 didYouMean），其余未知 `ui` 键保持静默。
 - `core/style.ts`：路径根 `ui` 可仅解析 `ui.bubbleSnapshot*`（`ALL_ROOTS` 加 `ui`）；`list <project> --domain snapshot` 返回 10 项 `explicit/value/default/effective/source/affectsRender`；`get --effective`、`set`、`set-batch`、`reset` 均可用，`set` 自动创建 `ui` 容器、写前校验并保留文件格式/未知字段；错误建议如 `ui.bubbleSnapshotBackgroundColr` → didYouMean `ui.bubbleSnapshotBackgroundColor`。
-- `scripts/test-style.mjs` 更新计数/域/validate 注入与断言（22 项通过）；`scripts/qa-style-acceptance.mjs` 硬编码 131 字段/域列表/README/AGENT_GUIDE 文案，**未改**，由 QA 按 141 + snapshot 域更新（`scripts/generate-style-reference.mjs` 亦未在本次授权范围，见下）。
+- `scripts/test-style.mjs` 更新计数/域/validate 注入与断言（22 项通过）；`scripts/generate-style-reference.mjs` 的 `domainOrder` 已加入 `snapshot`、排除句改为仅排除 ASS 样式映射/反向导出，`docs/STYLE_REFERENCE.md` 已重新生成并含 `ui.bubbleSnapshot*` 10 行表（141 字段）；`scripts/qa-style-acceptance.mjs` 已更新为 141 字段 + snapshot 域预期（47 PASS / 0 FAIL / 0 KNOWN，约 81s）。
 
-## D. 命令契约（`src/cli/snapshot-commands.ts`，待 index 注册）
+## D. 命令契约（`src/cli/snapshot-commands.ts`，已注册到 `src/cli/index.ts`）
 
 - 自包含入口：`runSnapshotCli(argv, io?) => Promise<number>`，接受原始参数（可带/不带前导 `snapshot`），自行解析全部选项、输出 JSON/人类摘要、返回退出码（0 成功、1 运行/工程错误、2 用法错误），**不会抛出预期 CLI 错误**，可直接被 `bin/pomchat.mjs` 使用。
-- 接线（CLI 同事在 `src/cli/index.ts` 通用 `parseArgs` 之前加早退分支，并补 HELP_TEXT）：
+- 接线（已在 `src/cli/index.ts` 的通用 `parseArgs` 之前早退到 `runSnapshotCli`，并补充 `HELP_TEXT`）：
   ```ts
   import { runSnapshotCli } from './snapshot-commands.js';
   // main()/run() 开头、parseArgs 之前：
@@ -76,6 +76,7 @@
   }
   ```
 - 用法：`pomchat snapshot <project.pomchat> -o <out.png> [--range s-e] [--limit n] [--exclude-annotations] [--background-mode project|transparent|solid|custom-image] [--background-color <css>] [--custom-background <path|url>] [--background-sizing fit-width|tile] [--tile-align left|center|right] [--background-blur <0-50>] [--background-brightness <0.1-2>] [--side-padding <0-160>] [--bubble-width <30-95>] [--scale <0.5-3>] [--json] [--help]`。
+- `--limit <n>` 边界：整数越界（`0` / `101`）在 `--limit` 语法解析通过后由核心 `normalizeLimit` 拒绝 → 退出 1 `SNAPSHOT_INVALID_LIMIT`；非整数（`1.5` / `abc`）在 CLI 参数解析阶段拒绝 → 退出 2 `CLI_USAGE`。负数为已知边界：`--limit=-1` 报 `CLI_USAGE`（退出 2），空格写法 `--limit -1` 目前由 Node `parseArgs` 报参数歧义提示（退出 2）。
 - `--json` 成功：`{ ok:true, command:"snapshot", project, ...SnapshotRenderResult }`；失败：`{ ok:false, command:"snapshot", error:{ code, message, path?, value?, selectedCount?, limit?, maxLimit? } }`。非 JSON 模式下进度写 stderr、摘要写 stdout，warning 列在摘要末尾。
 - 不传样式覆盖参数时读取工程 `ui.bubbleSnapshot*`（缺失用默认）；覆盖参数不写回工程。`snapshot` 不需要音频：内部 `loadProject(project, { requireAudio: false })`，缺失音频不阻塞长图。
 
@@ -98,7 +99,7 @@
 - `node --test scripts/test-snapshot.mjs`（约 38s，5 项通过；`fixtures/snapshot/mini.pomchat` 480×270、5 条字幕、无音频）：
   - 真实渲染 10 张 PNG：project（512 宽，基线高）、solid（角像素精确 `#112233`）、solid + scale 1.5（宽 768、高 `round(base*1.5)`）、transparent（RGBA、alphaMin 0、透明像素 >20%、角/底 padding alpha=0）、custom-image tile-left / fit-width / tile-center（像素与哈希互不相同）、blur 24 vs 默认 8（哈希不同）、brightness 0.4 vs 1.8（avgRgb 明显不同）、range 0-1（2 条字幕，高度更小）。
   - 快速错误路径：`.jpg` 输出 `SNAPSHOT_INVALID_OUTPUT`、空 content / 无重叠 range `SNAPSHOT_EMPTY`、limit 3/150 `SNAPSHOT_TOO_MANY_SUBTITLES`/`SNAPSHOT_INVALID_LIMIT`、未知背景模式 `SNAPSHOT_INVALID_STYLE`（path `ui.bubbleSnapshotBackgroundMode`）、6000 宽 × scale 3 超限 `SNAPSHOT_TOO_LARGE`（无 fork、无残留）；预取消 `AbortSignal` 抛 `ExportCancelledError`。
-  - CLI handler：缺 `-o`/坏 `--limit`/坏 `--range`/未知选项 → 退出 2 `CLI_USAGE`；`--background-mode bogus` / `--scale 9` → 退出 1 `SNAPSHOT_INVALID_STYLE`；`--limit 2` 选 5 条 → `SNAPSHOT_TOO_MANY_SUBTITLES`（含 selectedCount/limit）；`--help` 正常。
+  - CLI handler：缺 `-o`/坏 `--range`/未知选项 → 退出 2 `CLI_USAGE`；`--background-mode bogus` / `--scale 9` → 退出 1 `SNAPSHOT_INVALID_STYLE`；`--limit 2` 选 5 条 → `SNAPSHOT_TOO_MANY_SUBTITLES`（含 selectedCount/limit）；`--help` 正常。`--limit` 边界已定：整数越界（`0` / `101`）→ 退出 1 `SNAPSHOT_INVALID_LIMIT`；非整数（`1.5` / `abc`）→ 退出 2 `CLI_USAGE`；`--limit=-1` → 退出 2 `CLI_USAGE`，空格写法 `--limit -1` 目前由 Node `parseArgs` 报歧义提示（退出 2），作为已知边界记录（见 D 节）。
 - `node scripts/smoke-snapshot.mjs`（约 18s，`.tmp/snapshot-smoke/`，demo 项目副本 1280×720，6 条字幕）：
   - project（默认、blur 8、背景图）：1280×568 RGB，耗时 3.17s；
   - `style set ui.bubbleSnapshotBackgroundMode transparent` 后：1280×568 **RGBA**，透明像素 **58.19%**、不透明 7.36%、alpha 0..255，耗时 3.26s；
@@ -106,16 +107,15 @@
   - custom-image tile-left vs fit-width（`--range 0-2`）：均 1280×252、2 条字幕、sha256 不同；
   - 错误：`--limit 2`（6 条）退出 1 `SNAPSHOT_TOO_MANY_SUBTITLES`；`.jpg` 输出退出 1 `SNAPSHOT_INVALID_OUTPUT`；无 `.part` 残留。
   - 缓存命中后单张长图约 3.1–3.3s（含测高 + 终稿两次 renderStill；首次冷启动需构建 snapshot bundle，约多 8–12s）。
-- 能否/需要在 `package.json` 登记：建议增加 `"test:snapshot": "node --test scripts/test-snapshot.mjs"`、`"smoke:snapshot": "node scripts/smoke-snapshot.mjs"`，并把 `scripts/test-snapshot.mjs` 加入 `npm test`（本次未改 `package.json`）。
+- `package.json` 已登记 `"test:snapshot": "node --test scripts/test-snapshot.mjs"`、`"smoke:snapshot": "node scripts/smoke-snapshot.mjs"`、`qa:style`、`qa:snapshot`，并把 `scripts/test-snapshot.mjs` 并入 `npm test`（4 文件 72 项 = 35 CLI + 22 style + 10 ASS + 5 snapshot）。
 
-## G. 待集成/待补（不在本次文件范围）
+## G. 已完成集成（commit `733ed34`）
 
-- **`NOTICE.md`**：补一条来源说明——`src/snapshot/BubbleSnapshotComposition.tsx` 的布局/背景/头像/markdown 渲染规则移植自上游 `src/components/BubbleSnapshotModal.tsx`（MIT, commit `6c0fe5e`），`render-html-to-png` 导出尺寸规则参考 `electron/main.ts`；由 lead 合并。
-- **`scripts/generate-style-reference.mjs`**：line 149 固定 `domainOrder = ['speaker','style','layout','background','slide','font']` 需加入 `'snapshot'` 才能生成 10 个 `ui.bubbleSnapshot*` 的表格；line 97 仍写"明确排除气泡长图"，应改为仅排除 ASS 样式映射/反向导出。本次按边界未改该脚本；`npm run docs:style` 已重新生成 `docs/STYLE_REFERENCE.md`（显示 141 字段，但缺 snapshot 表且保留旧排除句，待脚本更新后重跑）。
-- **`scripts/qa-style-acceptance.mjs`**：硬编码 131 字段/旧 domain 列表/README/AGENT_GUIDE 文案，会因 141 字段与 snapshot 域而过期；未修改，由 QA 更新。
-- **`README.md` / `docs/AGENT_GUIDE.md` / `docs/DEVELOPMENT.md`**：命令说明、目录计数 131→141、`pomchat snapshot` 用法与错误码、`ui.bubbleSnapshot*` 说明，由集成阶段补充（本文件 `.tmp/snapshot/doc-notes.md` 有要点清单）。
-- **`src/cli/index.ts`**：注册 `runSnapshotCli` 与 HELP_TEXT（见 D 节与 `.tmp/snapshot/doc-notes.md`）。
-- **`package.json`**：登记测试/冒烟脚本（见 F 节）。
+- `scripts/generate-style-reference.mjs`：`domainOrder` 已加入 `snapshot`，排除句改为仅排除 ASS 样式映射/反向导出；`docs/STYLE_REFERENCE.md` 已重新生成并含 10 个 `ui.bubbleSnapshot*` 表格（141 字段）。
+- `scripts/qa-style-acceptance.mjs`：已更新为 141 字段 + snapshot 域预期（`47 PASS / 0 FAIL / 0 KNOWN`，约 81s）；新增独立 `scripts/qa-snapshot-acceptance.mjs`（`11 PASS / 0 FAIL`，约 62s）；`package.json` 已登记 `qa:style` / `qa:snapshot`。
+- `NOTICE.md`：已补 `src/snapshot/BubbleSnapshotComposition.tsx` 来源说明（上游 `BubbleSnapshotModal.tsx`，MIT，commit `6c0fe5e`；`render-html-to-png` 导出尺寸规则参考 `electron/main.ts`）。
+- `src/cli/index.ts`：已注册 `runSnapshotCli` 与 `HELP_TEXT`（见 D 节）；`README.md` / `docs/AGENT_GUIDE.md` / `docs/DEVELOPMENT.md` 已同步 `pomchat snapshot` 用法、错误码、限制与 141 字段说明。
+- `package.json`：已登记 `test:snapshot` / `smoke:snapshot`，`npm test` 已并入 `test-snapshot.mjs`（见 F、H 节与 DEVELOPMENT 验证记录）。
 
 ## H. 风险与后续
 

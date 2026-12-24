@@ -433,16 +433,17 @@ npm run smoke:snapshot # 气泡长图端到端：project/transparent/solid+custo
 npm run smoke:parity  # 上游能力回归（5 个样例 + mov-alpha/webm-alpha + 单/双段一致性，约 50s）
 npm run smoke:cancel  # 核心取消 API（预取消/渲染中/静帧/并行/取消后再渲染）
 npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约 46s，清空重建 .tmp/qa/acceptance）
-node scripts/qa-style-acceptance.mjs  # 独立样式验收脚本（需 141 字段/新文档预期；旧脚本硬编码 131 时按 QA 更新）
+npm run qa:style      # 独立样式验收（node scripts/qa-style-acceptance.mjs，141 字段 + snapshot 域；约 81s，47 PASS / 0 FAIL / 0 KNOWN）
+npm run qa:snapshot   # 独立 snapshot 验收（node scripts/qa-snapshot-acceptance.mjs，约 62s，11 PASS / 0 FAIL）
 npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 build；输出 141 字段含 snapshot）
 ```
 
-> 现有实测记录（2026-12-25，snapshot 集成后）：`npm test` **72/72 通过**（35 CLI + 22 style + 10 ASS + 5 snapshot，
+> 现有实测记录（2026-12-25 最终验收，功能 commit `733ed34`）：`npm test` **72/72 通过**（35 CLI + 22 style + 10 ASS + 5 snapshot，
 > 约 44s）；`npm run smoke` 约 18s、`npm run smoke:style` 约 49s、`npm run smoke:snapshot` 约 25s 全部退出 0；
-> `npm run qa` 41 PASS / 0 FAIL / 0 KNOWN（约 61s）。`node scripts/qa-style-acceptance.mjs` 当前 **43 PASS / 4 FAIL /
-> 0 KNOWN**：4 个 FAIL 均为旧 QA 脚本硬编码 131 字段/旧文案断言（实际目录与文档已为 141 含 snapshot；QA 脚本待更新，
-> 集成时未修改脚本）。`npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过（既有记录）；`render` 耗时引用
-> 实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
+> `npm run qa` 41 PASS / 0 FAIL / 0 KNOWN（约 61s）。`node scripts/qa-style-acceptance.mjs`（`npm run qa:style`）
+> **47 PASS / 0 FAIL / 0 KNOWN**（约 81s，141 字段 + snapshot 域已更新）；`node scripts/qa-snapshot-acceptance.mjs`
+> （`npm run qa:snapshot`）**11 PASS / 0 FAIL**（约 62s）。`npm run smoke:parity` 5 个样例 + alpha + 单双段一致性
+> 全部通过（既有记录）；`render` 耗时引用实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
 
 ## 环境变量与缓存
 
@@ -507,7 +508,8 @@ examples/demo/          合成样例工程与素材
 examples/parity/        上游能力回归样例（字体/背景视频/GIF/多轨/Markdown 图片）
 fixtures/               测试用工程与资源（valid / invalid / render / assets / subs / ass / snapshot）
 scripts/                build / smoke / make-example / test-cli / test-style / test-ass / test-snapshot /
-                        qa-acceptance / qa-style-acceptance / smoke-parity / smoke-cancel / smoke-style / smoke-snapshot /
+                        qa-acceptance / qa-style-acceptance / qa-snapshot-acceptance /
+                        smoke-parity / smoke-cancel / smoke-style / smoke-snapshot /
                         generate-style-reference（docs:style）
 docs/                   DEVELOPMENT.md、AGENT_GUIDE.md、STYLE_REFERENCE.md 与 decisions/NN-*.md（含 10/11/12）
 ```

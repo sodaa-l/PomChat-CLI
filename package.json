@@ -32,6 +32,8 @@
     "smoke:parity": "node scripts/smoke-parity.mjs",
     "smoke:cancel": "node scripts/smoke-cancel.mjs",
     "qa": "node scripts/qa-acceptance.mjs",
+    "qa:style": "node scripts/qa-style-acceptance.mjs",
+    "qa:snapshot": "node scripts/qa-snapshot-acceptance.mjs",
     "test": "node --test scripts/test-cli.mjs scripts/test-style.mjs scripts/test-ass.mjs scripts/test-snapshot.mjs",
     "test:style": "node --test scripts/test-style.mjs",
     "test:ass": "node --test scripts/test-ass.mjs",

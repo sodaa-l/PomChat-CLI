@@ -302,31 +302,33 @@ const domainDefs = {
   background: { def: 'background', exclude: ['slides'] },
   slide: { def: 'slide', exclude: [] },
   font: { def: 'fontPreset', exclude: [] },
+  snapshot: { ui: true, prefix: 'bubbleSnapshot' },
 };
+const styleDomains = ['speaker', 'style', 'layout', 'background', 'slide', 'font', 'snapshot'];
 const fieldMap = () => {
   const map = new Map();
-  for (const domain of ['speaker', 'style', 'layout', 'background', 'slide', 'font']) {
+  for (const domain of styleDomains) {
     for (const field of catalog.domains[domain].fields) map.set(`${domain}.${field.key}`, field);
   }
   return map;
 };
 
-check('style list --json exposes 131 fields (8/35/27/7/48/6) + 7 Markdown entries, metadata and notes', () => {
+check('style list --json exposes 141 fields (8/35/27/7/48/6/10) + 7 Markdown entries, metadata and notes', () => {
   const { res, json } = runJson(['style', 'list', '--json']);
   metrics.styleList = res.durationMs;
   catalog = json;
   assert.equal(json.ok, true);
   assert.equal(json.command, 'style');
   assert.equal(json.action, 'list');
-  assert.equal(json.fieldCount, 131);
+  assert.equal(json.fieldCount, 141);
   assert.equal(json.markdownCount, 7);
   assert.equal(json.catalogVersion, '1.0.0');
   assert.equal(json.project, undefined);
-  assert.deepEqual(Object.keys(json.domains), ['speaker', 'style', 'layout', 'background', 'slide', 'font', 'markdown']);
+  assert.deepEqual(Object.keys(json.domains), ['speaker', 'style', 'layout', 'background', 'slide', 'font', 'snapshot', 'markdown']);
   const counts = Object.fromEntries(Object.entries(json.domains).map(([k, v]) => [k, v.fields ? v.fields.length : v.syntax.length]));
-  assert.deepEqual(counts, { speaker: 8, style: 35, layout: 27, background: 7, slide: 48, font: 6, markdown: 7 });
-  assert.equal(['speaker', 'style', 'layout', 'background', 'slide', 'font'].reduce((sum, d) => sum + json.domains[d].fields.length, 0), 131);
-  for (const domain of ['speaker', 'style', 'layout', 'background', 'slide', 'font']) {
+  assert.deepEqual(counts, { speaker: 8, style: 35, layout: 27, background: 7, slide: 48, font: 6, snapshot: 10, markdown: 7 });
+  assert.equal(styleDomains.reduce((sum, d) => sum + json.domains[d].fields.length, 0), 141);
+  for (const domain of styleDomains) {
     for (const field of json.domains[domain].fields) {
       assert.equal(typeof field.key, 'string');
       assert.equal(typeof field.path, 'string');
@@ -489,6 +491,16 @@ check('catalog defaults/ranges/flags match the audited values from decision 10',
     'font.filePath': null,
     'font.weight': 'normal',
     'font.style': 'normal',
+    'snapshot.bubbleSnapshotBackgroundMode': 'project',
+    'snapshot.bubbleSnapshotBackgroundColor': '#0F172A',
+    'snapshot.bubbleSnapshotCustomBackgroundImage': '',
+    'snapshot.bubbleSnapshotBackgroundImageSizing': 'fit-width',
+    'snapshot.bubbleSnapshotTileAlign': 'center',
+    'snapshot.bubbleSnapshotBackgroundBlur': 8,
+    'snapshot.bubbleSnapshotBackgroundBrightness': 1,
+    'snapshot.bubbleSnapshotSidePadding': 40,
+    'snapshot.bubbleSnapshotBubbleWidthPercent': 70,
+    'snapshot.bubbleSnapshotExportScale': 1,
   };
   for (const [key, value] of Object.entries(expectedDefaults)) {
     assert.ok(fields.has(key), `catalog missing ${key}`);
@@ -511,6 +523,11 @@ check('catalog defaults/ranges/flags match the audited values from decision 10',
     ['slide.audioVizGain', { min: 0.5, max: 12 }],
     ['slide.audioVizSmoothing', { min: 0, max: 0.18 }],
     ['slide.audioVizColors', { minItems: 2, maxItems: 5 }],
+    ['snapshot.bubbleSnapshotBackgroundBlur', { min: 0, max: 50 }],
+    ['snapshot.bubbleSnapshotBackgroundBrightness', { min: 0.1, max: 2 }],
+    ['snapshot.bubbleSnapshotSidePadding', { min: 0, max: 160 }],
+    ['snapshot.bubbleSnapshotBubbleWidthPercent', { min: 30, max: 95 }],
+    ['snapshot.bubbleSnapshotExportScale', { min: 0.5, max: 3 }],
   ];
   for (const [key, expected] of constraints) {
     const field = fields.get(key);
@@ -526,6 +543,13 @@ check('catalog defaults/ranges/flags match the audited values from decision 10',
   assert.equal(fields.get('slide.audioVizBars').type, 'integer');
   assert.equal(fields.get('style.bubbleShadow').default, true);
   assert.equal(fields.get('style.textShadow').default, true);
+  for (const key of ['bubbleSnapshotBackgroundMode', 'bubbleSnapshotBackgroundColor', 'bubbleSnapshotCustomBackgroundImage', 'bubbleSnapshotBackgroundImageSizing', 'bubbleSnapshotTileAlign', 'bubbleSnapshotBackgroundBlur', 'bubbleSnapshotBackgroundBrightness', 'bubbleSnapshotSidePadding', 'bubbleSnapshotBubbleWidthPercent', 'bubbleSnapshotExportScale']) {
+    const field = fields.get(`snapshot.${key}`);
+    assert.ok(field, `catalog missing snapshot.${key}`);
+    assert.equal(field.path, `ui.${key}`, `snapshot.${key} path`);
+    assert.equal(field.affectsRender, true, `snapshot.${key} affectsRender`);
+    assert.match(field.scopeNotes || '', /snapshot|长图/i, `snapshot.${key} scopeNotes`);
+  }
 });
 
 check('schema (pomchat schema --json) matches catalog field sets, types, ranges, enums and non-null defaults', () => {
@@ -537,11 +561,20 @@ check('schema (pomchat schema --json) matches catalog field sets, types, ranges,
   assert.ok(schema.$defs.speakerPresetMap || schema.properties.ui.properties.presets, 'ui.presets schema expected');
   assert.ok(schema.properties.ui.properties.annotationPresets, 'ui.annotationPresets schema expected');
   const checked = [];
-  for (const [domain, { def, exclude }] of Object.entries(domainDefs)) {
-    const defProps = schema.$defs[def].properties;
+  for (const [domain, defInfo] of Object.entries(domainDefs)) {
     const catalogKeys = catalog.domains[domain].fields.map((field) => field.key).sort();
-    const schemaKeys = Object.keys(defProps).filter((key) => !exclude.includes(key)).sort();
-    assert.deepEqual(catalogKeys, schemaKeys, `${domain}: catalog vs schema $defs.${def} keys differ`);
+    let defProps;
+    let schemaKeys;
+    if (defInfo.ui) {
+      const uiProps = schema.properties.ui.properties;
+      for (const key of catalogKeys) assert.ok(uiProps[key], `ui.${key}: missing schema property`);
+      defProps = uiProps;
+      schemaKeys = Object.keys(uiProps).filter((key) => key.startsWith(defInfo.prefix)).sort();
+    } else {
+      defProps = schema.$defs[defInfo.def].properties;
+      schemaKeys = Object.keys(defProps).filter((key) => !defInfo.exclude.includes(key)).sort();
+    }
+    assert.deepEqual(catalogKeys, schemaKeys, `${domain}: catalog vs schema keys differ`);
     for (const field of catalog.domains[domain].fields) {
       const prop = defProps[field.key];
       assert.ok(prop, `${domain}.${field.key}: missing schema property`);
@@ -568,7 +601,7 @@ check('schema (pomchat schema --json) matches catalog field sets, types, ranges,
       checked.push(`${domain}.${field.key}`);
     }
   }
-  assert.equal(checked.length, 131);
+  assert.equal(checked.length, 141);
   // spot check than the schema's $ref structure remains self contained
   const refs = [];
   const walk = (node) => {
@@ -585,7 +618,7 @@ check('schema (pomchat schema --json) matches catalog field sets, types, ranges,
     assert.ok(ref.startsWith('#/$defs/'), `non-local $ref ${ref}`);
     assert.ok(schema.$defs[ref.slice('#/$defs/'.length)], `unresolved $ref ${ref}`);
   }
-  return `131 fields + ${refs.length} local refs`;
+  return `141 fields + ${refs.length} local refs`;
 });
 
 check('docs/STYLE_REFERENCE.md matches a fresh generation from the catalog/presets (no docs modified)', () => {
@@ -620,16 +653,16 @@ check('base project validates clean (0 errors / 0 warnings)', () => {
   assert.deepEqual(json.warnings, []);
 });
 
-check('style list <project> expands 265 items with explicit/value/default/effective/source and annotation defaults', () => {
+check('style list <project> expands 275 items (incl. 10 snapshot) with explicit/value/default/effective/source and annotation defaults', () => {
   const { res, json } = runJson(['style', 'list', baseFile, '--json']);
   metrics.styleListProject = res.durationMs;
   assert.equal(json.ok, true);
   assert.equal(json.command, 'style');
   assert.equal(json.action, 'list');
   assert.equal(json.project, baseFile);
-  assert.equal(json.fieldCount, 131);
+  assert.equal(json.fieldCount, 141);
   assert.equal(json.markdownCount, 7);
-  assert.equal(json.items.length, 3 * 43 + 27 + 7 + 2 * 48 + 6);
+  assert.equal(json.items.length, 3 * 43 + 27 + 7 + 2 * 48 + 6 + 10);
   for (const item of json.items) {
     for (const key of ['path', 'templatePath', 'domain', 'key', 'type', 'explicit', 'value', 'default', 'effective', 'source', 'affectsRender', 'scopeNotes']) {
       assert.ok(Object.prototype.hasOwnProperty.call(item, key), `item ${item.path} missing ${key}`);
@@ -655,6 +688,11 @@ check('style list <project> expands 265 items with explicit/value/default/effect
   assert.equal(findItem(json.items, 'fontPresets.qaFont.id').value, 'qaFont');
   assert.equal(findItem(json.items, 'background.slides[0].audioVizBars').value, 24);
   assert.equal(findItem(json.items, 'background.slides[1].fontSize').value, 24);
+  const snapMode = findItem(json.items, 'ui.bubbleSnapshotBackgroundMode');
+  assert.deepEqual({ explicit: snapMode.explicit, value: snapMode.value, default: snapMode.default, effective: snapMode.effective, source: snapMode.source, affectsRender: snapMode.affectsRender }, { explicit: false, value: null, default: 'project', effective: 'project', source: 'default', affectsRender: true });
+  assert.equal(findItem(json.items, 'ui.bubbleSnapshotBackgroundColor').default, '#0F172A');
+  assert.equal(findItem(json.items, 'ui.bubbleSnapshotExportScale').default, 1);
+  assert.equal(json.items.filter((item) => item.domain === 'snapshot').length, 10);
   return `${res.durationMs}ms`;
 });
 
@@ -670,6 +708,9 @@ check('style list filters (--domain / --speaker / --slide) and dynamic defaults 
   const slide1 = runJson(['style', 'list', baseFile, '--slide', '1', '--json']).json;
   assert.equal(slide1.items.length, 48);
   assert.ok(slide1.items.every((item) => item.path.startsWith('background.slides[1].')));
+  const snapshotOnly = runJson(['style', 'list', baseFile, '--domain', 'snapshot', '--json']).json;
+  assert.equal(snapshotOnly.items.length, 10);
+  assert.ok(snapshotOnly.items.every((item) => item.domain === 'snapshot' && item.path.startsWith('ui.bubbleSnapshot') && item.affectsRender === true));
   const md = runJson(['style', 'list', baseFile, '--domain', 'markdown', '--json']).json;
   assert.equal(md.domains.markdown.syntax.length, 7);
   assert.deepEqual(md.items, []);
@@ -1820,8 +1861,9 @@ check('style CLI rejects bad usage with exit 2 CLI_USAGE, single JSON envelope, 
 check('style list/get/set human-readable outputs are readable', () => {
   const listHuman = runCli(['style', 'list']);
   assertExit(listHuman, 0, 'style list human');
-  assert.match(listHuman.stdout, /Style catalog 1\.0\.0: 131 fields \+ 7 markdown syntax entries/);
+  assert.match(listHuman.stdout, /Style catalog 1\.0\.0: 141 fields \+ 7 markdown syntax entries/);
   assert.match(listHuman.stdout, /style: 35 fields/);
+  assert.match(listHuman.stdout, /snapshot: 10 fields/);
   assert.match(listHuman.stdout, /Notes:/);
   const setHuman = runCli(['style', 'set', copyBase('human-set'), 'speakers.A.style.bgColor', '#abcdef']);
   assertExit(setHuman, 0, 'style set human');
@@ -1858,18 +1900,25 @@ check('README / AGENT_GUIDE / decision 10 / DEVELOPMENT mention style contracts 
     assert.ok(decision.includes(code), `decision 10 missing ${code}`);
     assert.ok(guide.includes(code), `AGENT_GUIDE missing ${code}`);
   }
-  for (const phrase of ['131', '7 条', 'snapshot', 'ASS']) {
+  for (const phrase of ['141', '7 条', 'snapshot', 'ASS']) {
     assert.ok(decision.includes(phrase), `decision 10 missing ${phrase}`);
   }
-  assert.match(readme, /131/);
-  assert.match(guide, /131/);
-  assert.match(ref, /131 项 \+ Markdown 语法 7 条/);
+  assert.match(readme, /141/);
+  assert.match(guide, /141/);
+  assert.match(ref, /141 项 \+ Markdown 语法 7 条/);
   assert.match(ref, /目录版本：`1\.0\.0`/);
+  assert.match(readme, /pomchat snapshot/);
+  assert.match(readme, /export-ass/);
+  assert.match(guide, /pomchat snapshot/);
+  assert.match(guide, /export-ass/);
+  assert.match(ref, /气泡长图 \(ui\.bubbleSnapshot\*\)/);
+  assert.equal(/明确排除.*气泡长图/.test(ref), false, 'STYLE_REFERENCE must not still claim snapshot is excluded');
+  assert.equal(/明确排除.*气泡长图/.test(decision), false, 'decision 10 must not still claim snapshot is excluded');
 });
 
 check('STYLE_REFERENCE field rows and counts match catalog (independent textual spot checks)', () => {
   const ref = fs.readFileSync(path.join(root, 'docs', 'STYLE_REFERENCE.md'), 'utf8');
-  for (const field of ['speakers.<id>.style.bubbleShadow', 'speakers.<id>.style.textShadow', 'background.renderStartsAtZero', 'background.slides[i].audioVizBars', 'chatLayout.topFadeHeight', 'fontPresets.<id>.family']) {
+  for (const field of ['speakers.<id>.style.bubbleShadow', 'speakers.<id>.style.textShadow', 'background.renderStartsAtZero', 'background.slides[i].audioVizBars', 'chatLayout.topFadeHeight', 'fontPresets.<id>.family', 'ui.bubbleSnapshotBackgroundMode', 'ui.bubbleSnapshotExportScale']) {
     assert.ok(ref.includes(`\`${field}\``), `STYLE_REFERENCE missing field row ${field}`);
   }
   assert.ok(ref.includes('`"#ED7E96"`'));
@@ -1880,7 +1929,7 @@ check('STYLE_REFERENCE field rows and counts match catalog (independent textual 
   assert.ok(ref.includes('`**text**`'));
   assert.ok(ref.includes('`![alt](path-or-url)`'));
   // Count table rows in each field section equals the catalog domain counts.
-  const expectedCounts = { '角色/说话人': 8, '角色气泡样式 \\(speaker\\.style\\.\\*\\)': 35, '全局布局 \\(chatLayout\\.\\*\\)': 27, '背景基础 \\(background\\.\\*\\)': 7, '背景图层 \\(background\\.slides\\[i\\]\\.\\*\\)': 48, '字体预设 \\(fontPresets\\.<id>\\.\\*\\)': 6 };
+  const expectedCounts = { '角色/说话人': 8, '角色气泡样式 \\(speaker\\.style\\.\\*\\)': 35, '全局布局 \\(chatLayout\\.\\*\\)': 27, '背景基础 \\(background\\.\\*\\)': 7, '背景图层 \\(background\\.slides\\[i\\]\\.\\*\\)': 48, '字体预设 \\(fontPresets\\.<id>\\.\\*\\)': 6, '气泡长图 \\(ui\\.bubbleSnapshot\\*\\)': 10 };
   for (const [titlePattern, count] of Object.entries(expectedCounts)) {
     const re = new RegExp(`## ${titlePattern}\\r?\\n\\r?\\n\\| 路径模板[^\\n]*\\n\\| ---[^\\n]*\\n((?:\\|[^\\n]*\\n)+)`);
     const match = re.exec(ref);

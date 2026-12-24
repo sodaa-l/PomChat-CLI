@@ -197,8 +197,11 @@ pomchat export-ass <project.pomchat> -o <out.ass> [--range <start-end>] [--json]
   - `export-ass .tmp/ass/evidence/styled/project.pomchat -o .tmp/ass/evidence/exported.ass --json`：退出 0，
     `styles:3/styleNames:["Alice","Bob","注释"]/dialogues:4/bytes:1100`，Style 行包含
     `Style: Alice,Segoe UI,30,&H00FFFFFF,&H00FFFFFF,&H00EB6325,&H80FFFFFF,...`，Markdown 标记原样保留。
-  - `npm test`（`test-cli` + `test-style` + `test-ass`）与 `npm run qa`（41 PASS）/`node
-    scripts/qa-style-acceptance.mjs`（47 PASS）结果见交付汇报与 `docs/DEVELOPMENT.md` 验证记录。
+  - 测试现状：`test-snapshot.mjs`（5 项）已与 `test-cli`（35）、`test-style`（22）、`test-ass`（10）一并接入
+    `npm test`，合计 **72 项**（35 + 22 + 10 + 5），全部通过；`npm run qa` **41 PASS / 0 FAIL / 0 KNOWN**；
+    `node scripts/qa-style-acceptance.mjs`（`npm run qa:style`）**47 PASS / 0 FAIL / 0 KNOWN**（141 字段 + snapshot 域已更新，
+    约 81s）；`node scripts/qa-snapshot-acceptance.mjs`（`npm run qa:snapshot`）**11 PASS / 0 FAIL**（约 62s）。详见
+    `docs/DEVELOPMENT.md` 验证记录。
 
 ## 限制（未覆盖/不保留）
 

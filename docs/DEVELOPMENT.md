@@ -56,6 +56,8 @@ npm run test:ass            # 仅 ASS 样式映射与 export-ass 测试（script
 npm run test:snapshot       # 仅气泡长图 snapshot 测试（scripts/test-snapshot.mjs，5 项，真实小 PNG，约 38s）
 npm run smoke:snapshot      # 气泡长图端到端 smoke（project/transparent/solid/custom-image，约 18s，产物 .tmp/snapshot-smoke/）
 npm run qa                  # 独立 QA 验收脚本 scripts/qa-acceptance.mjs（约 46s；2026-12-24 修复后 41 PASS / 0 FAIL / 0 KNOWN）
+npm run qa:style            # 独立样式 QA 验收 scripts/qa-style-acceptance.mjs（141 字段 + snapshot 域；约 81s，47 PASS / 0 FAIL / 0 KNOWN）
+npm run qa:snapshot         # 独立 snapshot QA 验收 scripts/qa-snapshot-acceptance.mjs（约 62s，11 PASS / 0 FAIL）
 npm run smoke:parity        # 上游能力回归（字体/背景视频/GIF/多轨/Markdown 图片/alpha/单双段，约 50s）
 npm run smoke:style         # 样式真实渲染帧差证据（5 域 + 注释默认 + renderStartsAtZero + 短片，约 45s）
 npm run smoke:cancel        # 核心取消 API 验证（预取消/渲染中/静帧/并行/取消后再渲染）
@@ -724,7 +726,8 @@ JSON 额外带 `requestedFrame`。
     `Style: 注释,...,&H00332211,...`，Dialogue 保留 `**Alice**` Markdown 与 `Bob\Nsecond line`。
 - 门槛：`npm run typecheck && npm run build && npm test` **66/66 通过**（35 CLI + 21 样式 + 10 ASS，约 36s）；
   `npm run qa` **41 PASS / 0 FAIL / 0 KNOWN**（退出 0）；`node scripts/qa-style-acceptance.mjs` **47 PASS /
-  0 FAIL / 0 KNOWN**（退出 0）。未改 QA/style 脚本；未跑 `smoke:parity`/`smoke:cancel` 长脚本。
+  0 FAIL / 0 KNOWN**（退出 0）。QA/style 脚本在 snapshot 集成后已按 141 字段 + snapshot 域更新（最终轮 47 PASS，见下）；
+  本阶段未重跑 `smoke:parity` / `smoke:cancel` 长脚本。
 
 ### snapshot 集成与总门槛（2026-12-25）
 
@@ -753,10 +756,9 @@ JSON 额外带 `requestedFrame`。
 - 门槛实测：`npm run typecheck && npm run build` 通过（dist/cli.js 388.0 KB / dist/worker.js 71.6 KB）；`npm test`
   **72/72 通过**（35 CLI + 22 样式 + 10 ASS + 5 snapshot，约 44s）；`npm run smoke` 退出 0（18s）；`npm run smoke:style`
   退出 0（49s）；`npm run smoke:snapshot` 退出 0（25s）；`npm run qa` **41 PASS / 0 FAIL / 0 KNOWN**（61s，退出 0）。
-- `node scripts/qa-style-acceptance.mjs`：**43 PASS / 4 FAIL / 0 KNOWN**（退出 1）；4 个 FAIL 均为 QA 脚本旧计数/
-  旧文案断言（期望 131 字段、`265 items`、human 文本 `131 fields`、AGENT_GUIDE 含 `/131/`），实际目录与文档已为
-  141 含 snapshot 10 字段；`docs/STYLE_REFERENCE.md matches a fresh generation` 已 PASS。按指示未改 QA 脚本，待
-  QA 更新预期到 141/snapshot。
+- QA 最终轮（功能 commit `733ed34`）：`node scripts/qa-style-acceptance.mjs`（`npm run qa:style`）**47 PASS / 0 FAIL /
+  0 KNOWN**（约 81s，141 字段 + snapshot 域已更新）；新增 `node scripts/qa-snapshot-acceptance.mjs`（`npm run qa:snapshot`）
+  **11 PASS / 0 FAIL**（约 62s）。`package.json` scripts 已登记 `qa:style` / `qa:snapshot`（并保留 `qa`、`docs:style` 等全部条目）。
 
 ## 8. 决策索引
 
