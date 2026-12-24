@@ -842,10 +842,7 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
     'isDarkMode', 'themeColor', 'secondaryThemeColor', 'autoSaveProject', 'projectAssetsCacheEnabled',
     'proxy', 'settingsPosition', 'uiFontScale', 'audioVolume', 'waveformZoomLevel',
     'exportFilenameEditorMode', 'exportPreferences', 'subtitlePanelCompactMode', 'recentProject', 'recentProjects',
-    'playbackPositions', 'bubbleSnapshotBackgroundMode', 'bubbleSnapshotBackgroundColor',
-    'bubbleSnapshotCustomBackgroundImage', 'bubbleSnapshotBackgroundImageSizing', 'bubbleSnapshotTileAlign',
-    'bubbleSnapshotBackgroundBlur', 'bubbleSnapshotBackgroundBrightness', 'bubbleSnapshotSidePadding',
-    'bubbleSnapshotBubbleWidthPercent', 'bubbleSnapshotExportScale',
+    'playbackPositions',
   ];
 
   optional(parsed, 'fontPresets', '', (value, p) => validateFontPresetMap(value, p));
@@ -861,6 +858,21 @@ export const validateProjectDocument = (parsed: Record<string, any>, projectDir:
       }
       if (has(parsed.ui, 'annotationPresets')) {
         validatePresetCollection(parsed.ui.annotationPresets, 'ui.annotationPresets');
+      }
+      // ui.bubbleSnapshot* — headless bubble snapshot (long image) style fields.
+      validateStyleFields(parsed.ui, 'snapshot', 'ui');
+      const snapshotKeys = domainKeys('snapshot');
+      for (const key of Object.keys(parsed.ui)) {
+        if (!key.startsWith('bubbleSnapshot') || snapshotKeys.has(key)) continue;
+        const suggestion = nearestFieldKey('snapshot', key);
+        warn(
+          'PROJECT_UNKNOWN_STYLE_FIELD',
+          `ui.${key}`,
+          `Unknown field "${key}" in ui.${suggestion ? ` Did you mean "${suggestion}"?` : ''} This field is ignored by the bubble snapshot renderer.`,
+        );
+      }
+      if (has(parsed.ui, 'bubbleSnapshotCustomBackgroundImage')) {
+        checkLocalAsset(parsed.ui.bubbleSnapshotCustomBackgroundImage, 'ui.bubbleSnapshotCustomBackgroundImage', 'bubble snapshot custom background image', 'warning', 'PROJECT_MISSING_ASSET');
       }
       for (const key of UI_ONLY_KEYS) {
         if (!has(parsed.ui, key)) continue;

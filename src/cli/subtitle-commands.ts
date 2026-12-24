@@ -18,11 +18,25 @@ import {
 } from '../core/validate.js';
 import { isPlainObject } from '../schema/constants.js';
 import {
+  findAssStyle,
+  mapAssStyleToSpeakerStyle,
+  requireAssStyles,
+  type AssStyleDefinition,
+} from './ass-styles.js';
+import {
   parseSubtitleFile,
   type ParsedSubtitle,
   type SubtitleCue,
   type SubtitleFormat,
 } from './subtitles.js';
+
+export interface StyleMappingSummary {
+  speakerId: string;
+  speakerName: string;
+  styleName: string;
+  annotation: boolean;
+  fields: string[];
+}
 
 export interface ImportSubsOptions {
   projectPath: string;
@@ -31,6 +45,7 @@ export interface ImportSubsOptions {
   speaker?: string;
   offset?: number;
   tail?: number;
+  assStyles?: boolean;
 }
 
 export interface ImportSubsResult {
@@ -49,6 +64,10 @@ export interface ImportSubsResult {
   valid: boolean;
   errors: ValidationIssue[];
   summary: ValidationSummary;
+  /** Present only when --ass-styles was used. */
+  stylesMapped?: number;
+  styleMappings?: StyleMappingSummary[];
+  assStylesParsed?: number;
 }
 
 export interface FromSubsOptions {
@@ -60,6 +79,7 @@ export interface FromSubsOptions {
   speaker?: string;
   offset?: number;
   tail?: number;
+  assStyles?: boolean;
 }
 
 export interface FromSubsResult {
@@ -82,6 +102,10 @@ export interface FromSubsResult {
   warnings: ValidationIssue[];
   summary: ValidationSummary;
   nextSteps: string[];
+  /** Present only when --ass-styles was used. */
+  stylesMapped?: number;
+  styleMappings?: StyleMappingSummary[];
+  assStylesParsed?: number;
 }
 
 interface SpeakerAssignment {
@@ -97,20 +121,63 @@ interface SpeakerAssignment {
   }>;
   used: string[];
   added: string[];
+  styleMappings: StyleMappingSummary[];
+  warnings: ValidationIssue[];
 }
+
+const preferredStyleFromCounts = (counts: Map<string, number> | undefined): string | null => {
+  if (!counts || counts.size === 0) return null;
+  let bestName = '';
+  let bestCount = -1;
+  for (const [styleName, count] of counts.entries()) {
+    if (count > bestCount) {
+      bestName = styleName;
+      bestCount = count;
+    }
+  }
+  return bestName || null;
+};
+
+const allocateAnnotationId = (usedIds: Set<string>): string => {
+  if (!usedIds.has('ANNOTATION')) return 'ANNOTATION';
+  let index = 2;
+  while (usedIds.has(`ANNOTATION_${index}`)) index += 1;
+  return `ANNOTATION_${index}`;
+};
 
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 /** Round up to millisecond precision without float noise (e.g. 2.4 + 0.2 -> 2.6). */
 const ceilMs = (value: number) => Math.ceil(value * 1000 - 1e-6) / 1000;
 
-const buildSpeakerAssignment = (cues: SubtitleCue[], existingSpeakers: Record<string, any>): SpeakerAssignment => {
+const buildSpeakerAssignment = (
+  cues: SubtitleCue[],
+  existingSpeakers: Record<string, any>,
+  options: { assStyles?: boolean; assStylesList?: AssStyleDefinition[] } = {},
+): SpeakerAssignment => {
+  const assStyles = options.assStyles === true;
+  const assStylesList = options.assStylesList ?? [];
   const speakers: Record<string, any> = { ...existingSpeakers };
   const existingEntries = Object.entries(existingSpeakers).filter(([, value]) => isPlainObject(value));
+  const existingIds = new Set(existingEntries.map(([id]) => id));
   const usedIds = new Set(Object.keys(existingSpeakers));
   const labelToId = new Map<string, string>();
   const used: string[] = [];
   const added: string[] = [];
+  const styleMappings: StyleMappingSummary[] = [];
+  const warnings: ValidationIssue[] = [];
+
+  const labelStyleCounts = new Map<string, Map<string, number>>();
+  if (assStyles) {
+    for (const cue of cues) {
+      if (cue.assStyleName === undefined) continue;
+      const key = (cue.label.trim() || 'Speaker A').toLowerCase();
+      const styleName = cue.assStyleName.trim() || 'Default';
+      const counts = labelStyleCounts.get(key) ?? new Map<string, number>();
+      counts.set(styleName, (counts.get(styleName) ?? 0) + 1);
+      labelStyleCounts.set(key, counts);
+    }
+  }
 
   const findExisting = (label: string): string | null => {
     const trimmed = label.trim();
@@ -148,14 +215,27 @@ const buildSpeakerAssignment = (cues: SubtitleCue[], existingSpeakers: Record<st
       if (existing) {
         speakerId = existing;
       } else {
-        speakerId = allocateId(label);
-        const side = added.length % 2 === 0 ? 'left' : 'right';
-        speakers[speakerId] = {
-          name: label,
-          side,
-          type: 'speaker',
-          showAvatar: true,
-        };
+        const preferredStyle = preferredStyleFromCounts(labelStyleCounts.get(key));
+        const annotation = assStyles
+          && ((preferredStyle !== null && /注释/.test(preferredStyle)) || /注释/.test(label));
+        if (annotation) {
+          speakerId = allocateAnnotationId(usedIds);
+          speakers[speakerId] = {
+            name: label,
+            side: 'center',
+            type: 'annotation',
+            showAvatar: false,
+          };
+        } else {
+          speakerId = allocateId(label);
+          const side = added.length % 2 === 0 ? 'left' : 'right';
+          speakers[speakerId] = {
+            name: label,
+            side,
+            type: 'speaker',
+            showAvatar: true,
+          };
+        }
         usedIds.add(speakerId);
         added.push(speakerId);
       }
@@ -173,7 +253,77 @@ const buildSpeakerAssignment = (cues: SubtitleCue[], existingSpeakers: Record<st
     });
   }
   content.sort((a, b) => a.start - b.start || a.end - b.end);
-  return { speakers, content, used, added };
+
+  if (assStyles) {
+    const speakerStyleCounts = new Map<string, Map<string, number>>();
+    for (const cue of cues) {
+      if (cue.assStyleName === undefined) continue;
+      const key = (cue.label.trim() || 'Speaker A').toLowerCase();
+      const speakerId = labelToId.get(key);
+      if (!speakerId) continue;
+      const styleName = cue.assStyleName.trim() || 'Default';
+      const counts = speakerStyleCounts.get(speakerId) ?? new Map<string, number>();
+      counts.set(styleName, (counts.get(styleName) ?? 0) + 1);
+      speakerStyleCounts.set(speakerId, counts);
+    }
+    for (const speakerId of used) {
+      const speaker = speakers[speakerId];
+      if (!isPlainObject(speaker)) continue;
+      const counts = speakerStyleCounts.get(speakerId);
+      const preferredStyle = preferredStyleFromCounts(counts) ?? 'Default';
+      const styleNamesUsed = counts ? [...counts.keys()] : [preferredStyle];
+      if (styleNamesUsed.length > 1) {
+        warnings.push({
+          code: 'SUBS_MULTIPLE_ASS_STYLES',
+          path: `speakers.${speakerId}`,
+          message:
+            `Speaker "${speaker.name ?? speakerId}" uses multiple ASS styles (${styleNamesUsed.join(', ')}); ` +
+            `applied "${preferredStyle}" (most frequent).`,
+        });
+      }
+      const styleDefinition = findAssStyle(assStylesList, preferredStyle);
+      if (!styleDefinition) {
+        warnings.push({
+          code: 'SUBS_UNKNOWN_ASS_STYLE',
+          path: `speakers.${speakerId}`,
+          message: `ASS style "${preferredStyle}" is not defined in [V4+ Styles]; mapped fallback style defaults.`,
+        });
+      }
+      const annotation = speaker.type === 'annotation'
+        || /注释/.test(preferredStyle)
+        || /注释/.test(String(speaker.name ?? ''));
+      const mapped = mapAssStyleToSpeakerStyle(styleDefinition, annotation);
+      if (existingIds.has(speakerId)) {
+        const existingStyle = isPlainObject(speaker.style) ? speaker.style : {};
+        speaker.style = { ...existingStyle, ...mapped };
+        if (annotation) speaker.type = 'annotation';
+      } else {
+        speaker.style = { ...mapped };
+        if (annotation) {
+          speaker.type = 'annotation';
+          speaker.side = 'center';
+          speaker.showAvatar = false;
+        }
+      }
+      styleMappings.push({
+        speakerId,
+        speakerName: typeof speaker.name === 'string' ? speaker.name : speakerId,
+        styleName: preferredStyle,
+        annotation,
+        fields: Object.keys(mapped),
+      });
+    }
+  }
+
+  return { speakers, content, used, added, styleMappings, warnings };
+};
+
+const prepareAssStyles = (parsedSubtitle: ParsedSubtitle, subtitlePath: string, assStyles: boolean | undefined): AssStyleDefinition[] => {
+  if (!assStyles) return [];
+  if (parsedSubtitle.format !== 'ass') {
+    throw new ProjectError('--ass-styles is only valid for .ass subtitles.', 'CLI_USAGE');
+  }
+  return requireAssStyles(parsedSubtitle.assStyles ?? [], path.resolve(subtitlePath));
 };
 
 const probeAudioDuration = (filePath: string): number | null => {
@@ -223,7 +373,11 @@ export const importSubtitles = (options: ImportSubsOptions): ImportSubsResult =>
     offset: options.offset,
     tail: options.tail,
   });
-  const assignment = buildSpeakerAssignment(parsedSubtitle.cues, parsed.speakers ?? {});
+  const assStylesList = prepareAssStyles(parsedSubtitle, options.subtitlePath, options.assStyles);
+  const assignment = buildSpeakerAssignment(parsedSubtitle.cues, parsed.speakers ?? {}, {
+    assStyles: options.assStyles === true,
+    assStylesList,
+  });
   const updated = {
     ...parsed,
     speakers: assignment.speakers,
@@ -232,7 +386,7 @@ export const importSubtitles = (options: ImportSubsOptions): ImportSubsResult =>
   writeProjectDocument(document.projectFilePath, updated);
   const validation = validateProjectFile(document.projectFilePath);
 
-  const warnings: ValidationIssue[] = [...parsedSubtitle.warnings];
+  const warnings: ValidationIssue[] = [...parsedSubtitle.warnings, ...assignment.warnings];
   const rawRange = parsed.exportRange;
   const rangeEnd = isPlainObject(rawRange) ? Number(rawRange.end) : NaN;
   const exportRange = isPlainObject(rawRange) && Number.isFinite(Number(rawRange.start)) && Number.isFinite(rangeEnd)
@@ -265,6 +419,11 @@ export const importSubtitles = (options: ImportSubsOptions): ImportSubsResult =>
     valid: validation.valid,
     errors: validation.errors,
     summary: validation.summary,
+    ...(options.assStyles === true ? {
+      stylesMapped: assignment.styleMappings.length,
+      styleMappings: assignment.styleMappings,
+      assStylesParsed: assStylesList.length,
+    } : {}),
   };
 };
 
@@ -277,6 +436,7 @@ export const projectFromSubtitles = (options: FromSubsOptions): FromSubsResult =
     offset: options.offset,
     tail: options.tail,
   });
+  const assStylesList = prepareAssStyles(parsedSubtitle, options.subtitlePath, options.assStyles);
   const { projectFilePath, projectDir, directoryMode } = resolveInitTarget(options.target);
   const defaultTitle = directoryMode
     ? path.basename(projectDir)
@@ -286,8 +446,12 @@ export const projectFromSubtitles = (options: FromSubsOptions): FromSubsResult =
 
   assertProjectFileWritable(projectFilePath, force);
 
-  const warnings: ValidationIssue[] = [...parsedSubtitle.warnings];
   const created: string[] = [];
+  const assignment = buildSpeakerAssignment(parsedSubtitle.cues, {}, {
+    assStyles: options.assStyles === true,
+    assStylesList,
+  });
+  const warnings: ValidationIssue[] = [...parsedSubtitle.warnings, ...assignment.warnings];
   let installedAudio: ReturnType<typeof installAudioAsset> | null = null;
   let audioDuration: number | null = null;
   if (options.audio !== undefined) {
@@ -308,7 +472,6 @@ export const projectFromSubtitles = (options: FromSubsOptions): FromSubsResult =
   const subtitleEnd = parsedSubtitle.durationSeconds;
   const exportEnd = ceilMs(Math.max(subtitleEnd + 0.2, audioDuration ?? 0));
   const exportRange = { start: 0, end: exportEnd };
-  const assignment = buildSpeakerAssignment(parsedSubtitle.cues, {});
   const document = buildProjectTemplate({
     title,
     audioPath: installedAudio?.audioPath ?? '',
@@ -358,5 +521,10 @@ export const projectFromSubtitles = (options: FromSubsOptions): FromSubsResult =
     warnings,
     summary: validation.summary,
     nextSteps,
+    ...(options.assStyles === true ? {
+      stylesMapped: assignment.styleMappings.length,
+      styleMappings: assignment.styleMappings,
+      assStylesParsed: assStylesList.length,
+    } : {}),
   };
 };

@@ -97,7 +97,7 @@ interface ResolvedPath {
   fontId?: string;
 }
 
-const ALL_ROOTS = ['speakers', 'chatLayout', 'background', 'fontPresets'];
+const ALL_ROOTS = ['speakers', 'chatLayout', 'background', 'fontPresets', 'ui'];
 
 const unknownPathError = (rawPath: string, domain: StyleDomain | null, key: string | null, prefix: string): ProjectError => {
   let didYouMean: string | null = null;
@@ -121,8 +121,13 @@ const resolvePathForDocument = (doc: Record<string, any>, rawPath: string): Reso
   const tokens = parsePathTokens(rawPath);
   const root = tokens[0];
   if (typeof root !== 'string' || !ALL_ROOTS.includes(root)) {
-    const rootSuggestion = nearestName(String(root ?? ''), ALL_ROOTS);
-    const didYouMean = rootSuggestion ? `${rootSuggestion}...` : null;
+    const rootText = String(root ?? '');
+    const rootSuggestion = nearestName(rootText, ALL_ROOTS);
+    let didYouMean: string | null = rootSuggestion ? `${rootSuggestion}...` : null;
+    if (!didYouMean && rootText.startsWith('bubbleSnapshot')) {
+      const snapshotSuggestion = nearestFieldKey('snapshot', rootText);
+      didYouMean = snapshotSuggestion ? `ui.${snapshotSuggestion}` : 'ui.bubbleSnapshotBackgroundMode...';
+    }
     throw styleError(
       'STYLE_UNKNOWN_FIELD',
       `Unknown style path root "${String(root)}" in "${rawPath}".${didYouMean ? ` Did you mean "${didYouMean}"?` : ''}`,
@@ -203,6 +208,16 @@ const resolvePathForDocument = (doc: Record<string, any>, rawPath: string): Reso
       throw styleError('STYLE_INVALID_PATH', `Invalid slide style path "${rawPath}". Expected background.slides[i].<field>.`, { path: rawPath });
     }
     throw unknownPathError(rawPath, 'background', key, 'background.');
+  }
+
+  if (root === 'ui') {
+    if (tokens.length !== 2 || typeof tokens[1] !== 'string') {
+      throw styleError('STYLE_INVALID_PATH', `Invalid ui style path "${rawPath}". Expected ui.<bubbleSnapshot*> (e.g. ui.bubbleSnapshotBackgroundColor).`, { path: rawPath });
+    }
+    const key = tokens[1];
+    const field = getStyleField('snapshot', key);
+    if (!field) throw unknownPathError(rawPath, 'snapshot', key, 'ui.');
+    return { field, tokens, path: rawPath.trim() };
   }
 
   // fontPresets
@@ -511,6 +526,15 @@ export const listStyles = (options: ListStyleOptions = {}) => {
             fontId,
           });
         }
+      }
+    }
+    if (includeDomain('snapshot') && options.speaker === undefined && options.slide === undefined) {
+      for (const entry of STYLE_FIELDS_BY_DOMAIN.snapshot) {
+        pushItem({
+          field: entry,
+          tokens: ['ui', entry.key],
+          path: `ui.${entry.key}`,
+        });
       }
     }
     response.items = items;

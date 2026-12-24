@@ -80,6 +80,11 @@ lines.push('');
 lines.push('# 5) 校验 + 抽帧确认');
 lines.push('node bin/pomchat.mjs validate my-video/project.pomchat --json');
 lines.push('node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30 --json');
+lines.push('');
+lines.push('# 6) 气泡长图（ui.bubbleSnapshot* 样式；可用 style set/get 读写或在 snapshot 命令行覆盖）');
+lines.push('node bin/pomchat.mjs style list my-video/project.pomchat --domain snapshot --json');
+lines.push('node bin/pomchat.mjs style set my-video/project.pomchat ui.bubbleSnapshotBackgroundMode transparent --json');
+lines.push('node bin/pomchat.mjs snapshot my-video/project.pomchat -o .tmp/snapshot.png --json');
 lines.push('```');
 lines.push('');
 lines.push(catalog.notes.map((note) => `- ${note}`).join('\n'));
@@ -94,7 +99,7 @@ lines.push('- `validate` 对已知样式命名空间中的未知键给 warning `
 lines.push('- 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 仅在 `validate` 对工程中已有的正整数（疑似毫秒）值发出（同时报范围 error）；`style set ... 40` 直接返回 `PROJECT_INVALID_VALUE` 且不写文件。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。`style list/get/set` 只展开工程中实际存在的 speakers：隐式 `ANNOTATION` 需先 `style preset apply ... --annotation` 或写入 speaker 后才能按路径查看/修改。');
 lines.push('- 字体预设引用：`@font-face` family 名必须与样式引用一致，写作 `"<family>", sans-serif`（`withCjkFontFallback` 会自动追加中文回退）；`family` 缺失时会自动派生 `PomChat_Font_<id>` 并由 validate 给 `PROJECT_FONT_FAMILY_MISSING` warning（本地字体文件也缺失时只报 `PROJECT_MISSING_ASSET`）。');
 lines.push('- 桌面 `.pomchat` 保存时会剥离 `ui`（含 `ui.presets`/`ui.annotationPresets`/`ui.fontPresets`）；CLI 渲染只读取 `speakers.*.style` 等已展开的值。`ui.presets` / `ui.annotationPresets` 仅用于预设导入/保存/应用，`ui.themeColor` 等 UI-only 字段不影响视频渲染（validate 给 `PROJECT_UI_ONLY_FIELD` warning）。');
-lines.push('- **明确排除范围**：气泡长图（桌面 `ui.bubbleSnapshot*` 长图导出）与 ASS 样式导入映射/反向导出不在本 CLI 样式命令范围内（`assPath`/`subtitleFormat` 仍只是元数据）；后续另行设计。');
+lines.push('- **能力范围与剩余限制**：气泡长图已支持：`pomchat snapshot <project> -o <out.png>` 使用 `ui.bubbleSnapshot*`（下方 snapshot 域 10 个字段，只影响长图、不影响 `render`/`still`；可用 `style list/get/set/set-batch/reset` 读写或在 `snapshot` 命令行覆盖）。ASS 样式映射/导出已支持：`pomchat import-subs` / `from-subs --ass-styles` 与 `pomchat export-ass`（`assPath`/`subtitleFormat` 仍只是元数据，不改变本样式目录字段）。仍不在样式命令范围：桌面编辑/预览 UI 交互、`still --transparent`（透明静帧请用 `snapshot --background-mode transparent` 或 `render -o *.mov|*.webm`）。');
 lines.push('');
 
 lines.push('## 注释默认值（`annotationDefaults`）');
@@ -146,7 +151,7 @@ lines.push('');
 for (const note of catalog.domains.markdown.notes) lines.push(`- ${note}`);
 lines.push('');
 
-const domainOrder = ['speaker', 'style', 'layout', 'background', 'slide', 'font'];
+const domainOrder = ['speaker', 'style', 'layout', 'background', 'slide', 'font', 'snapshot'];
 for (const domain of domainOrder) {
   const info = catalog.domains[domain];
   lines.push(`## ${info.label}`);

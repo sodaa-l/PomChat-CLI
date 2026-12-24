@@ -36,7 +36,7 @@ import {
 
 export const STYLE_CATALOG_VERSION = '1.0.0';
 
-export type StyleDomain = 'speaker' | 'style' | 'layout' | 'background' | 'slide' | 'font';
+export type StyleDomain = 'speaker' | 'style' | 'layout' | 'background' | 'slide' | 'font' | 'snapshot';
 export type StyleFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'color' | 'enum' | 'colorArray';
 
 export interface StyleField {
@@ -68,10 +68,11 @@ export const STYLE_DOMAIN_LABELS: Record<StyleDomain | 'markdown', string> = {
   background: '背景基础 (background.*)',
   slide: '背景图层 (background.slides[i].*)',
   font: '字体预设 (fontPresets.<id>.*)',
+  snapshot: '气泡长图 (ui.bubbleSnapshot*)',
   markdown: '气泡内联样式 (Markdown)',
 };
 
-export const STYLE_DOMAIN_ORDER: readonly StyleDomain[] = ['speaker', 'style', 'layout', 'background', 'slide', 'font'];
+export const STYLE_DOMAIN_ORDER: readonly StyleDomain[] = ['speaker', 'style', 'layout', 'background', 'slide', 'font', 'snapshot'];
 
 const templatePath = (domain: StyleDomain, key: string): string => {
   switch (domain) {
@@ -81,6 +82,7 @@ const templatePath = (domain: StyleDomain, key: string): string => {
     case 'background': return `background.${key}`;
     case 'slide': return `background.slides[i].${key}`;
     case 'font': return `fontPresets.<id>.${key}`;
+    case 'snapshot': return `ui.${key}`;
   }
 };
 
@@ -836,6 +838,95 @@ const FONT_FIELDS: StyleField[] = [
   }),
 ];
 
+// ---------------------------------------------------------------------------
+// 7. ui.bubbleSnapshot* fields (10) — headless bubble snapshot (long image)
+// ---------------------------------------------------------------------------
+const SNAPSHOT_FIELDS: StyleField[] = [
+  field('snapshot', 'bubbleSnapshotBackgroundMode', {
+    type: 'enum',
+    enum: ['project', 'transparent', 'solid', 'custom-image'] as const,
+    default: 'project',
+    description: '气泡长图背景模式：project=使用工程背景图/底色（视频背景会被忽略）；transparent=透明 PNG；solid=纯色；custom-image=使用自定义背景图（配合 ui.bubbleSnapshotCustomBackgroundImage）。',
+    affectsRender: true,
+    scopeNotes: '仅影响 pomchat snapshot 气泡长图；不影响视频 render/still。桌面端为 ui 本地偏好，CLI 中通过 style set ui.bubbleSnapshot* 读写。',
+  }),
+  field('snapshot', 'bubbleSnapshotBackgroundColor', {
+    type: 'color',
+    default: '#0F172A',
+    description: '气泡长图 solid 背景模式的纯色背景色（CSS 颜色）；transparent 模式忽略，project/custom-image 仅作图片加载前的底色。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot solid 模式生效',
+  }),
+  field('snapshot', 'bubbleSnapshotCustomBackgroundImage', {
+    type: 'string',
+    default: '',
+    description: '气泡长图 custom-image 模式的自定义背景图片路径或 URL（相对路径相对 .pomchat 目录解析；本地缺失时 validate 给 warning，渲染回退底色）。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot custom-image 模式生效；视频文件不会作为静态背景图播放',
+  }),
+  field('snapshot', 'bubbleSnapshotBackgroundImageSizing', {
+    type: 'enum',
+    enum: ['fit-width', 'tile'] as const,
+    default: 'fit-width',
+    description: '有背景图片时的平铺方式：fit-width=宽度铺满、纵向重复（repeat-y）；tile=按图片原始尺寸平铺（repeat）。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 使用图片背景（project/custom-image 且存在图片）时生效',
+  }),
+  field('snapshot', 'bubbleSnapshotTileAlign', {
+    type: 'enum',
+    enum: ['left', 'center', 'right'] as const,
+    default: 'center',
+    description: '气泡长图 tile 平铺时背景图的水平对齐（left/center/right）；fit-width 模式始终居中。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot + tile 模式生效',
+  }),
+  field('snapshot', 'bubbleSnapshotBackgroundBlur', {
+    type: 'number',
+    min: 0,
+    max: 50,
+    default: 8,
+    description: '气泡长图背景图片的模糊半径（px，0–50，默认 8）；模糊时背景图向外扩 12px 并缩放 1.03 避免边缘透白。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 使用图片背景时生效；transparent/solid 模式忽略',
+  }),
+  field('snapshot', 'bubbleSnapshotBackgroundBrightness', {
+    type: 'number',
+    min: 0.1,
+    max: 2.0,
+    default: 1,
+    description: '气泡长图背景图片的亮度倍率（0.1–2.0，默认 1，桌面滑块 step 0.05）。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 使用图片背景时生效',
+  }),
+  field('snapshot', 'bubbleSnapshotSidePadding', {
+    type: 'number',
+    min: 0,
+    max: 160,
+    default: 40,
+    description: '气泡长图左右两侧留白（px，0–160，默认 40；桌面滑块 step 4）。长图宽度 = max(240, 画布宽 - chatLayout.paddingLeft - paddingRight) + 2 × sidePadding；上下内边距固定 28px。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 生效',
+  }),
+  field('snapshot', 'bubbleSnapshotBubbleWidthPercent', {
+    type: 'number',
+    min: 30,
+    max: 95,
+    default: 70,
+    description: '气泡长图中气泡最大宽度百分比（30–95，默认 70）；仅覆盖 chatLayout.bubbleMaxWidthPercent，不修改工程文件。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 生效',
+  }),
+  field('snapshot', 'bubbleSnapshotExportScale', {
+    type: 'number',
+    min: 0.5,
+    max: 3,
+    default: 1,
+    description: '气泡长图导出缩放倍率（0.5–3，默认 1，桌面滑块 step 0.25）；输出宽高 = round(基础尺寸 × exportScale)。',
+    affectsRender: true,
+    scopeNotes: '仅 snapshot 生效；过大尺寸会被 SNAPSHOT_TOO_LARGE 安全上限拦截',
+  }),
+];
+
 export const STYLE_FIELDS: readonly StyleField[] = [
   ...SPEAKER_FIELDS,
   ...SPEAKER_STYLE_FIELDS,
@@ -843,6 +934,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
   ...BACKGROUND_FIELDS,
   ...SLIDE_FIELDS,
   ...FONT_FIELDS,
+  ...SNAPSHOT_FIELDS,
 ];
 
 export const STYLE_FIELDS_BY_DOMAIN: Record<StyleDomain, readonly StyleField[]> = {
@@ -852,6 +944,7 @@ export const STYLE_FIELDS_BY_DOMAIN: Record<StyleDomain, readonly StyleField[]> 
   background: BACKGROUND_FIELDS,
   slide: SLIDE_FIELDS,
   font: FONT_FIELDS,
+  snapshot: SNAPSHOT_FIELDS,
 };
 
 export const getStyleField = (domain: StyleDomain, key: string): StyleField | undefined =>
@@ -943,7 +1036,8 @@ export const MARKDOWN_NOTES: readonly string[] = [
 ];
 
 export const STYLE_LIST_NOTES: readonly string[] = [
-  'ui.themeColor / ui.secondaryThemeColor / ui.isDarkMode / ui.uiFontScale / ui.bubbleSnapshot* 仅影响桌面 UI 或桌面“气泡长图”导出，不参与视频渲染，也不会随 .pomchat 保存（validate 会对这些已知 UI-only 字段给 warning）。',
+  'ui.themeColor / ui.secondaryThemeColor / ui.isDarkMode / ui.uiFontScale 等仅影响桌面 UI，不参与 CLI 渲染；ui.bubbleSnapshot* 为气泡长图（pomchat snapshot）样式字段，不参与视频 render/still，但会被 validate 校验并可用 style get/set/reset 读写（桌面保存 .pomchat 通常会剥离 ui 节点）。',
+  '气泡长图（pomchat snapshot）使用专门的 Remotion 组合：选中的字幕按时间顺序竖排渲染气泡/头像/名字/时间戳/注释，背景模式、圆角/留白/宽度百分比/导出倍率由 ui.bubbleSnapshot* 控制；详见 docs/decisions/12-bubble-snapshot.md。',
   'CLI 背景默认与桌面版不同：省略 background 字段时 CLI 默认纯色底 #1f2937 / image="" / blur=0 / fit="cover"；桌面 DEFAULT_PROJECT_CONFIG 默认 Unsplash 背景图 / blur=8 / fit="contain"。',
   '显式定义的 type="annotation" 说话人会合并注释默认样式（bgColor #111827 / fontSize 24 / paddingX 24 / maxWidth 720 / annotationPosition bottom 等），不再是普通气泡默认。',
   '气泡文本支持 7 条内联 Markdown 语法与 ASS 内联覆盖标签，详见 `pomchat style list --domain markdown --json`。',

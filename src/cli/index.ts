@@ -18,13 +18,17 @@ import {
 } from './subtitle-commands.js';
 import { CliUsageError } from './errors.js';
 import { runStyleCli } from './style-commands.js';
+import { exportAssFile, type ExportAssResult } from './ass-export.js';
+import { runSnapshotCli, SNAPSHOT_HELP_TEXT } from './snapshot-commands.js';
 
 const HELP_TEXT = `pomchat-cli ${readPackageVersion()} — headless renderer for PomChat projects (.pomchat)
 
 Usage:
   pomchat init [<dir-or-file>] [--name <title>] [--audio <path>] [--force] [--json]
-  pomchat import-subs <project.pomchat> <subtitle.ass|.srt|.lrc> [--replace] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--json]
-  pomchat from-subs <subtitle.ass|.srt|.lrc> [-o <dir-or-file>] [--audio <path>] [--title <name>] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--force|--replace] [--json]
+  pomchat import-subs <project.pomchat> <subtitle.ass|.srt|.lrc> [--replace] [--ass-styles] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--json]
+  pomchat from-subs <subtitle.ass|.srt|.lrc> [-o <dir-or-file>] [--audio <path>] [--title <name>] [--ass-styles] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--force|--replace] [--json]
+  pomchat export-ass <project.pomchat> -o <out.ass> [--range <start-end>] [--json]
+  pomchat snapshot <project.pomchat> -o <output.png> [--range s-e] [--limit n] [--exclude-annotations] [--background-mode project|transparent|solid|custom-image] [--scale 0.5-3] [--json] [--help]
   pomchat validate <project.pomchat> [--json]
   pomchat info <project.pomchat> [--json]
   pomchat schema [--json] [--out <file>]
@@ -43,7 +47,7 @@ Usage:
   pomchat --version | --help
 
 Options:
-  -o, --output <file>     Output file (render / still) or target project dir/file (from-subs)
+  -o, --output <file>     Output file (render / still / export-ass) or target project dir/file (from-subs)
   --time <seconds>        Time inside the rendered composition for "still" (default: 0)
   --frame <n>             Exact composition frame for "still" (integer >= 0, mutually exclusive with --time)
   --name <title>          init: project title (default: target file/directory name); from-subs alias for --title
@@ -51,11 +55,24 @@ Options:
   --audio <path>          init / from-subs: copy an audio file into <project>/assets and set audioPath
   --force                 init / from-subs: overwrite an existing project file / audio asset
   --replace               import-subs: overwrite existing content[]; from-subs: alias for --force
+  --ass-styles            import-subs / from-subs: map ASS [V4+ Styles] into speaker.style (ASS only)
   --speaker <name>        import-subs / from-subs: single speaker name (SRT/LRC) or ASS speaker override
   --offset <sec>          import-subs / from-subs: shift subtitle times in seconds (may be negative)
   --tail <sec>            import-subs / from-subs: LRC last cue duration in seconds (default 3)
   --out <file>            schema: write the JSON Schema to a file
-  --domain <name>         style list: speaker|style|layout|background|slide|font|markdown|all
+  --limit <n>             snapshot: max selected subtitles 1-100 (default 100)
+  --exclude-annotations   snapshot: skip annotation speakers
+  --background-mode <m>   snapshot: project | transparent | solid | custom-image (default project)
+  --background-color <c>  snapshot: solid background color (default #0F172A)
+  --custom-background <p> snapshot: custom background image for custom-image mode
+  --background-sizing <m> snapshot: fit-width | tile (default fit-width)
+  --tile-align <a>        snapshot: left | center | right (default center)
+  --background-blur <n>   snapshot: background image blur px 0-50 (default 8)
+  --background-brightness <n> snapshot: background image brightness 0.1-2 (default 1)
+  --side-padding <n>      snapshot: left/right padding px 0-160 (default 40)
+  --bubble-width <n>      snapshot: bubble max width percent 30-95 (default 70)
+  --scale <n>             snapshot: export scale 0.5-3 (default 1)
+  --domain <name>         style list: speaker|style|layout|background|slide|font|snapshot|markdown|all
   --slide <index>         style list: filter to background.slides[index] (0-based)
   --effective             style get: put the effective (default-merged) value in value
   --dry-run               style set / set-batch: validate and report without writing
@@ -63,7 +80,7 @@ Options:
   --annotation            style preset apply/save: target speakers.ANNOTATION
   --no-lock               style preset apply: do not set lockPreset=true
   --with-layout           style preset apply: also apply the preset's suggested chatLayout values
-  --range <start-end>     Override the project exportRange, in seconds (e.g. 1-3.5)
+  --range <start-end>     Override the project exportRange (render/still) or export only subtitles overlapping the range, rebased to 0 (export-ass)
   --quality <level>       fast | balance | high (overrides project exportQuality)
   --hardware <mode>       auto | gpu | cpu (overrides project exportHardware)
   --concurrency <n>       Remotion render concurrency (max = CPU count)
@@ -169,7 +186,40 @@ const parseOptionalNonEmptyOption = (name: string, value: string | undefined): s
 const VALUE_OPTIONS = new Set([
   'output', 'time', 'range', 'quality', 'hardware', 'concurrency', 'frame', 'name', 'audio', 'out',
   'title', 'speaker', 'offset', 'tail', 'domain', 'slide', 'json-patch',
+  'limit', 'background-mode', 'background-color', 'custom-background', 'background-sizing',
+  'tile-align', 'background-blur', 'background-brightness', 'side-padding', 'bubble-width', 'scale',
 ]);
+
+const SNAPSHOT_VALUE_OPTIONS = new Set([
+  'output', 'range', 'limit', 'background-mode', 'background-color', 'custom-background',
+  'background-sizing', 'tile-align', 'background-blur', 'background-brightness',
+  'side-padding', 'bubble-width', 'scale',
+]);
+
+/**
+ * Locate a leading `snapshot` subcommand token before generic parseArgs runs. Option values
+ * belonging to snapshot are skipped so e.g. `--json snapshot project -o out.png` is detected,
+ * while `validate snapshot --json` (a project file named "snapshot") is left to generic parsing.
+ */
+const findSnapshotCommandIndex = (argv: string[]): number => {
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--') {
+      return argv[i + 1] === 'snapshot' ? i + 1 : -1;
+    }
+    if (token.startsWith('--')) {
+      const name = token.slice(2).split('=')[0];
+      if (!token.includes('=') && SNAPSHOT_VALUE_OPTIONS.has(name)) i += 1;
+      continue;
+    }
+    if (token.startsWith('-') && token !== '-') {
+      if (token === '-o') i += 1;
+      continue;
+    }
+    return token === 'snapshot' ? i : -1;
+  }
+  return -1;
+};
 
 const NEGATIVE_POSITIONAL_PREFIX = '\u0001POMCHAT_NEG:';
 
@@ -347,6 +397,10 @@ const printImportSubsSummary = (result: ImportSubsResult) => {
   const lines: string[] = [];
   lines.push(`Imported ${result.imported} subtitle item${result.imported === 1 ? '' : 's'} from ${result.subtitle} (${result.format}) into ${result.project}`);
   lines.push(`Speakers: ${result.speakers.join(', ') || '(none)'}${result.speakersAdded.length ? `; added: ${result.speakersAdded.join(', ')}` : ''}`);
+  if (result.stylesMapped !== undefined) {
+    const mappings = (result.styleMappings ?? []).map((mapping) => `${mapping.speakerId}<-${mapping.styleName}${mapping.annotation ? ' (annotation)' : ''}`);
+    lines.push(`ASS styles: ${result.stylesMapped} mapped (${mappings.join(', ') || 'none'})`);
+  }
   lines.push(`Duration: ${result.durationSeconds}s${result.exportRange ? `; exportRange: ${result.exportRange.start}-${result.exportRange.end}s` : ''}${result.replaced ? '; replaced existing content' : ''}`);
   lines.push(`Validation: ${result.valid ? 'OK' : 'FAILED'} (${result.summary.errorCount} error${result.summary.errorCount === 1 ? '' : 's'}, ${result.summary.warningCount} warning${result.summary.warningCount === 1 ? '' : 's'})`);
   lines.push(...printValidationIssues(result.errors, result.warnings));
@@ -359,6 +413,10 @@ const printFromSubsSummary = (result: FromSubsResult) => {
   lines.push(`Title: ${result.title}; subtitle: ${result.subtitle} (${result.format})`);
   lines.push(`Imported: ${result.imported} item${result.imported === 1 ? '' : 's'}; duration ${result.durationSeconds}s; exportRange 0-${result.exportRange.end}s`);
   lines.push(`Speakers: ${result.speakers.join(', ') || '(none)'}`);
+  if (result.stylesMapped !== undefined) {
+    const mappings = (result.styleMappings ?? []).map((mapping) => `${mapping.speakerId}<-${mapping.styleName}${mapping.annotation ? ' (annotation)' : ''}`);
+    lines.push(`ASS styles: ${result.stylesMapped} mapped (${mappings.join(', ') || 'none'})`);
+  }
   if (result.audio) {
     lines.push(`Audio: ${result.audio.path}${result.audio.copied ? ` (copied from ${result.audio.source})` : ''}`);
   } else {
@@ -368,6 +426,19 @@ const printFromSubsSummary = (result: FromSubsResult) => {
   lines.push(...printValidationIssues(result.errors, result.warnings));
   lines.push('Next steps:');
   result.nextSteps.forEach((step, index) => lines.push(`  ${index + 1}. ${step}`));
+  process.stdout.write(`${lines.join('\n')}\n`);
+};
+
+const printExportAssSummary = (result: ExportAssResult) => {
+  const lines: string[] = [];
+  lines.push(`Exported ASS: ${result.outputPath}`);
+  lines.push(`Title: ${result.title}; PlayRes: ${result.dimensions.width}x${result.dimensions.height}; ${result.styles} style${result.styles === 1 ? '' : 's'} (${result.styleNames.join(', ')})`);
+  lines.push(`Events: ${result.events} (${result.dialogues} dialogue${result.dialogues === 1 ? '' : 's'}, ${result.comments} comment${result.comments === 1 ? '' : 's'})`);
+  if (result.range) {
+    lines.push(`Range: ${result.range.start}-${result.range.end}s (clipped and rebased to 0)`);
+  }
+  lines.push(`Bytes: ${result.bytes}`);
+  lines.push(...printValidationIssues([], result.warnings));
   process.stdout.write(`${lines.join('\n')}\n`);
 };
 
@@ -405,6 +476,7 @@ interface ParsedCli {
     audio?: string;
     force?: boolean;
     replace?: boolean;
+    'ass-styles'?: boolean;
     speaker?: string;
     offset?: string;
     tail?: string;
@@ -446,6 +518,7 @@ const run = async (argv: string[]): Promise<number> => {
         audio: { type: 'string' },
         force: { type: 'boolean', default: false },
         replace: { type: 'boolean', default: false },
+        'ass-styles': { type: 'boolean', default: false },
         speaker: { type: 'string' },
         offset: { type: 'string' },
         tail: { type: 'string' },
@@ -484,6 +557,7 @@ const run = async (argv: string[]): Promise<number> => {
       audio: values.audio,
       force: values.force ? true : undefined,
       replace: values.replace ? true : undefined,
+      'ass-styles': values['ass-styles'] ? true : undefined,
       speaker: values.speaker,
       offset: values.offset,
       tail: values.tail,
@@ -616,14 +690,18 @@ const run = async (argv: string[]): Promise<number> => {
   }
 
   if (command === 'import-subs') {
-    assertAllowedOptions(['replace', 'speaker', 'offset', 'tail']);
+    assertAllowedOptions(['replace', 'ass-styles', 'speaker', 'offset', 'tail']);
     if (positionals.length !== 3) {
-      throw new CliUsageError('Usage: pomchat import-subs <project.pomchat> <subtitle.ass|.srt|.lrc> [--replace] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--json]');
+      throw new CliUsageError('Usage: pomchat import-subs <project.pomchat> <subtitle.ass|.srt|.lrc> [--replace] [--ass-styles] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--json]');
     }
     const projectArg = positionals[1];
     const subtitleArg = positionals[2];
-    if (!detectSubtitleFormat(subtitleArg)) {
+    const format = detectSubtitleFormat(subtitleArg);
+    if (!format) {
       throw new CliUsageError(`Unsupported subtitle extension for "${subtitleArg}". Expected .ass, .srt or .lrc.`);
+    }
+    if (values['ass-styles'] === true && format !== 'ass') {
+      throw new CliUsageError(`--ass-styles is only valid for .ass subtitles (got "${subtitleArg}").`);
     }
     const speaker = parseOptionalNonEmptyOption('--speaker', values.speaker);
     const offset = parseFiniteNumberOption('--offset', values.offset);
@@ -632,6 +710,7 @@ const run = async (argv: string[]): Promise<number> => {
       projectPath: projectArg,
       subtitlePath: subtitleArg,
       replace: values.replace === true,
+      assStyles: values['ass-styles'] === true,
       speaker,
       offset,
       tail,
@@ -645,13 +724,17 @@ const run = async (argv: string[]): Promise<number> => {
   }
 
   if (command === 'from-subs') {
-    assertAllowedOptions(['output', 'audio', 'title', 'name', 'speaker', 'offset', 'tail', 'force', 'replace']);
+    assertAllowedOptions(['output', 'audio', 'title', 'name', 'ass-styles', 'speaker', 'offset', 'tail', 'force', 'replace']);
     if (positionals.length !== 2) {
-      throw new CliUsageError('Usage: pomchat from-subs <subtitle.ass|.srt|.lrc> [-o <dir-or-file>] [--audio <path>] [--title <name>] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--force|--replace] [--json]');
+      throw new CliUsageError('Usage: pomchat from-subs <subtitle.ass|.srt|.lrc> [-o <dir-or-file>] [--audio <path>] [--title <name>] [--ass-styles] [--speaker <name>] [--offset <sec>] [--tail <sec>] [--force|--replace] [--json]');
     }
     const subtitleArg = positionals[1];
-    if (!detectSubtitleFormat(subtitleArg)) {
+    const format = detectSubtitleFormat(subtitleArg);
+    if (!format) {
       throw new CliUsageError(`Unsupported subtitle extension for "${subtitleArg}". Expected .ass, .srt or .lrc.`);
+    }
+    if (values['ass-styles'] === true && format !== 'ass') {
+      throw new CliUsageError(`--ass-styles is only valid for .ass subtitles (got "${subtitleArg}").`);
     }
     if (values.output !== undefined && !values.output.trim()) {
       throw new CliUsageError('-o/--output requires a non-empty path for "from-subs".');
@@ -670,6 +753,7 @@ const run = async (argv: string[]): Promise<number> => {
       audio: values.audio,
       title,
       force: values.force === true || values.replace === true,
+      assStyles: values['ass-styles'] === true,
       speaker,
       offset,
       tail,
@@ -680,6 +764,28 @@ const run = async (argv: string[]): Promise<number> => {
       printFromSubsSummary(result);
     }
     return result.valid ? 0 : 1;
+  }
+
+  if (command === 'export-ass') {
+    assertAllowedOptions(['output', 'range']);
+    if (positionals.length !== 2) {
+      throw new CliUsageError('Usage: pomchat export-ass <project.pomchat> -o <out.ass> [--range <start-end>] [--json]');
+    }
+    if (!values.output || !values.output.trim()) {
+      throw new CliUsageError('Missing -o/--output for "export-ass".');
+    }
+    const range = values.range !== undefined ? parseRange(values.range) : undefined;
+    const result = exportAssFile({
+      projectPath: positionals[1],
+      outputPath: values.output,
+      range,
+    });
+    if (values.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      printExportAssSummary(result);
+    }
+    return 0;
   }
 
   if (command === 'render' || command === 'still') {
@@ -791,6 +897,21 @@ const run = async (argv: string[]): Promise<number> => {
 
 const main = async () => {
   const argv = process.argv.slice(2);
+  const snapshotIndex = findSnapshotCommandIndex(argv);
+  if (snapshotIndex >= 0) {
+    const jsonMode = argv.includes('--json');
+    const helpRequested = argv.includes('--help') || argv.includes('-h');
+    if (jsonMode && helpRequested) {
+      process.stdout.write(`${JSON.stringify({ ok: true, command: 'help', help: SNAPSHOT_HELP_TEXT }, null, 2)}\n`);
+      process.exitCode = 0;
+      return;
+    }
+    // runSnapshotCli strips one leading "snapshot" token; normalize the token to argv[0] so
+    // --json placed before the subcommand still leaves exactly the project positional.
+    const snapshotArgv = ['snapshot', ...argv.slice(0, snapshotIndex), ...argv.slice(snapshotIndex + 1)];
+    process.exitCode = await runSnapshotCli(snapshotArgv);
+    return;
+  }
   const jsonMode = argv.includes('--json');
   const errorCommand = resolveCommandForError(argv);
   try {

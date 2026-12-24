@@ -1,0 +1,16 @@
+[Script Info]
+Title: Styled ASS Fixture
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Alice,Segoe UI,32,&H00FFFFFF,&H000000FF,&H00EB6325,&H80FFFFFF,0,0,0,0,100,100,0,0,1,2,1,1,0,0,0,1
+Style: BobStyle,Arial,28,&H0000CCFF,&H0000CCFF,&H33332211,&H00000000,-1,0,0,0,100,100,0,0,1,1.5,2,3,0,0,0,1
+Style: 注释,Microsoft YaHei,24,&H00FFFFFF,&H000000FF,&H00332211,&H00000000,0,0,0,0,100,100,0,0,1,1,0,8,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.10,0:00:01.50,Alice,Alice,0,0,0,,Hello from **Alice**
+Dialogue: 0,0:00:01.60,0:00:02.80,BobStyle,Bob,0,0,0,,Bob\Nsecond line
+Dialogue: 0,0:00:03.00,0:00:03.80,注释,,0,0,0,,Top **note**
+Dialogue: 0,0:00:03.90,0:00:04.60,Alice,Alice,0,0,0,,Back again

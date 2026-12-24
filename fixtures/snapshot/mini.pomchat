@@ -1,0 +1,163 @@
+{
+  "projectId": "pomchat-cli-snapshot-fixture",
+  "projectTitle": "Snapshot Fixture",
+  "fps": 24,
+  "dimensions": {
+    "width": 480,
+    "height": 270
+  },
+  "exportRange": {
+    "start": 0,
+    "end": 4
+  },
+  "exportRangeCustomized": false,
+  "exportQuality": "balance",
+  "exportHardware": "auto",
+  "exportParallelSegments": false,
+  "exportFormat": "mp4",
+  "audioPath": "",
+  "assPath": "",
+  "subtitleFormat": "ass",
+  "chatLayout": {
+    "paddingTop": 0,
+    "paddingBottom": 16,
+    "paddingX": 24,
+    "paddingLeft": 24,
+    "paddingRight": 24,
+    "bubbleScale": 0.7,
+    "bubbleMaxWidthPercent": 70,
+    "bubbleLineHeight": 1.3,
+    "avatarSize": 40,
+    "speakerNameSize": 14,
+    "timestampFontFamily": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    "timestampSize": 11,
+    "timestampColor": "#FFFFFFA6",
+    "animationStyle": "none",
+    "animationDuration": 0,
+    "maxVisibleBubbles": 8,
+    "showAvatar": true,
+    "showSpeakerName": true,
+    "showTimestamp": true,
+    "interruptionEnabled": false,
+    "showMeta": true,
+    "compactMode": false,
+    "compactSpacing": 8,
+    "independentTracksEnabled": false,
+    "trackCount": 1
+  },
+  "background": {
+    "image": "assets/background.png",
+    "blur": 0,
+    "brightness": 1,
+    "fit": "cover",
+    "position": "center",
+    "slides": []
+  },
+  "fontPresets": {},
+  "speakers": {
+    "A": {
+      "name": "Alice",
+      "avatar": "assets/avatar-a.png",
+      "side": "left",
+      "type": "speaker",
+      "showAvatar": true,
+      "style": {
+        "bgColor": "#2563eb",
+        "textColor": "#ffffff",
+        "nameColor": "#ffffff",
+        "fontSize": 16,
+        "paddingX": 12,
+        "paddingY": 6,
+        "borderRadius": 14,
+        "opacity": 0.95
+      }
+    },
+    "B": {
+      "name": "Bob",
+      "avatar": "assets/avatar-b.png",
+      "side": "right",
+      "type": "speaker",
+      "showAvatar": true,
+      "style": {
+        "bgColor": "#f8fafc",
+        "textColor": "#0f172a",
+        "nameColor": "#e2e8f0",
+        "fontSize": 16,
+        "paddingX": 12,
+        "paddingY": 6,
+        "borderRadius": 14,
+        "opacity": 0.95,
+        "borderWidth": 1,
+        "borderColor": "#cbd5e1"
+      }
+    },
+    "ANNOTATION": {
+      "name": "Note",
+      "avatar": "",
+      "side": "center",
+      "type": "annotation",
+      "showAvatar": false,
+      "style": {
+        "bgColor": "#111827",
+        "textColor": "#ffffff",
+        "fontSize": 14,
+        "paddingX": 14,
+        "paddingY": 6,
+        "borderRadius": 16,
+        "annotationBorderRadius": 16,
+        "maxWidth": 360,
+        "annotationPosition": "bottom",
+        "annotationAlign": "center",
+        "annotationTextAlign": "center",
+        "annotationFollowGlobalPadding": true
+      }
+    }
+  },
+  "content": [
+    {
+      "start": 0.2,
+      "end": 1.2,
+      "speaker": "A",
+      "type": "text",
+      "text": "Alice first **bold** line",
+      "visible": true,
+      "clearBubblesBefore": false
+    },
+    {
+      "start": 0.6,
+      "end": 1.8,
+      "speaker": "B",
+      "type": "text",
+      "text": "Bob right bubble\nsecond line",
+      "visible": true,
+      "clearBubblesBefore": false
+    },
+    {
+      "start": 1.4,
+      "end": 2.6,
+      "speaker": "ANNOTATION",
+      "type": "text",
+      "text": "Annotation note",
+      "visible": true,
+      "clearBubblesBefore": false
+    },
+    {
+      "start": 2,
+      "end": 2.8,
+      "speaker": "A",
+      "type": "text",
+      "text": "Alice third",
+      "visible": true,
+      "clearBubblesBefore": false
+    },
+    {
+      "start": 2.6,
+      "end": 3.4,
+      "speaker": "B",
+      "type": "text",
+      "text": "Bob last",
+      "visible": true,
+      "clearBubblesBefore": false
+    }
+  ]
+}

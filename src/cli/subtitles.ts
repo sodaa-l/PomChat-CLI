@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ProjectError } from '../core/project.js';
+import { parseAssStyleDefinitions, type AssStyleDefinition } from './ass-styles.js';
 
 export type SubtitleFormat = 'ass' | 'srt' | 'lrc';
 
@@ -18,6 +19,8 @@ export interface SubtitleCue {
   /** Raw speaker label before project speaker mapping (never empty). */
   label: string;
   text: string;
+  /** ASS only: the Dialogue Style column value (used by --ass-styles mapping). */
+  assStyleName?: string;
 }
 
 export interface SubtitleParseOptions {
@@ -34,6 +37,8 @@ export interface ParsedSubtitle {
   cues: SubtitleCue[];
   warnings: SubtitleWarning[];
   durationSeconds: number;
+  /** ASS only: parsed [V4+ Styles]/[V4 Styles] definitions (empty when absent). */
+  assStyles?: AssStyleDefinition[];
 }
 
 interface CueDraft {
@@ -42,6 +47,7 @@ interface CueDraft {
   label: string;
   text: string;
   loc: string;
+  assStyleName?: string;
 }
 
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
@@ -175,11 +181,12 @@ const parseAss = (
       .replace(/\\n/g, '\n')
       .replace(/\\h/g, ' ');
     const text = cleanSharedText(rawText);
+    const styleName = styleIndex >= 0 ? values[styleIndex].trim() : '';
     const label = speakerOverride || chooseAssLabel(
       nameIndex >= 0 ? values[nameIndex] : '',
-      styleIndex >= 0 ? values[styleIndex] : '',
+      styleName,
     );
-    cues.push({ start, end, label, text, loc });
+    cues.push({ start, end, label, text, loc, assStyleName: styleName });
   }
 
   if (!sawEvents) {
@@ -415,7 +422,13 @@ const finalizeCues = (
       });
       continue;
     }
-    cues.push({ start, end, label: draft.label.trim() || 'Speaker A', text });
+    cues.push({
+      start,
+      end,
+      label: draft.label.trim() || 'Speaker A',
+      text,
+      ...(draft.assStyleName !== undefined ? { assStyleName: draft.assStyleName } : {}),
+    });
   }
   if (!cues.length) {
     throw new ProjectError(`Subtitle file has no usable cues: ${filePath}`, 'SUBS_EMPTY');
@@ -462,5 +475,9 @@ export const parseSubtitleFile = (subtitleFilePath: string, options: SubtitlePar
     : format === 'srt'
       ? parseSrt(raw, absolutePath, warnings, options)
       : parseLrc(raw, absolutePath, warnings, options);
-  return finalizeCues(format, drafts, options, warnings, absolutePath);
+  const parsed = finalizeCues(format, drafts, options, warnings, absolutePath);
+  if (format === 'ass') {
+    parsed.assStyles = parseAssStyleDefinitions(raw);
+  }
+  return parsed;
 };

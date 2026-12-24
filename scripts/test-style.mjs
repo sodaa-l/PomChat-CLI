@@ -150,8 +150,8 @@ const hasWarning = (warnings, code, issuePath) => warnings.some((warning) => war
 // ---------------------------------------------------------------------------
 // 1. Catalog / schema / validate consistency
 // ---------------------------------------------------------------------------
-test('style catalog covers 131 fields (8/35/27/7/48/6) + 7 markdown syntax entries with descriptions/defaults/flags', () => {
-  assert.equal(STYLE_FIELDS.length, 131);
+test('style catalog covers 141 fields (8/35/27/7/48/6/10) + 7 markdown syntax entries with descriptions/defaults/flags', () => {
+  assert.equal(STYLE_FIELDS.length, 141);
   assert.deepEqual(
     {
       speaker: STYLE_FIELDS_BY_DOMAIN.speaker.length,
@@ -160,8 +160,9 @@ test('style catalog covers 131 fields (8/35/27/7/48/6) + 7 markdown syntax entri
       background: STYLE_FIELDS_BY_DOMAIN.background.length,
       slide: STYLE_FIELDS_BY_DOMAIN.slide.length,
       font: STYLE_FIELDS_BY_DOMAIN.font.length,
+      snapshot: STYLE_FIELDS_BY_DOMAIN.snapshot.length,
     },
-    { speaker: 8, style: 35, layout: 27, background: 7, slide: 48, font: 6 },
+    { speaker: 8, style: 35, layout: 27, background: 7, slide: 48, font: 6, snapshot: 10 },
   );
   assert.equal(MARKDOWN_SYNTAX.length, 7);
   assert.deepEqual(MARKDOWN_SYNTAX.map((entry) => entry.id), ['bold', 'italic', 'strike', 'color', 'size', 'font', 'image']);
@@ -197,6 +198,26 @@ test('style catalog covers 131 fields (8/35/27/7/48/6) + 7 markdown syntax entri
   assert.equal(byKey('font', 'style').default, 'normal');
   assert.equal(byKey('speaker', 'theme').affectsRender, false);
   assert.equal(byKey('layout', 'showMeta').affectsRender, false);
+  // ui.bubbleSnapshot* (bubble snapshot / long image domain)
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundMode').default, 'project');
+  assert.deepEqual(byKey('snapshot', 'bubbleSnapshotBackgroundMode').enum, ['project', 'transparent', 'solid', 'custom-image']);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundColor').default, '#0F172A');
+  assert.equal(byKey('snapshot', 'bubbleSnapshotCustomBackgroundImage').default, '');
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundImageSizing').default, 'fit-width');
+  assert.equal(byKey('snapshot', 'bubbleSnapshotTileAlign').default, 'center');
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundBlur').default, 8);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundBlur').max, 50);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundBrightness').default, 1);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundBrightness').min, 0.1);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBackgroundBrightness').max, 2);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotSidePadding').default, 40);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotSidePadding').max, 160);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBubbleWidthPercent').default, 70);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotBubbleWidthPercent').min, 30);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotExportScale').default, 1);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotExportScale').max, 3);
+  assert.equal(byKey('snapshot', 'bubbleSnapshotExportScale').path, 'ui.bubbleSnapshotExportScale');
+  assert.equal(byKey('snapshot', 'bubbleSnapshotExportScale').affectsRender, true);
 });
 
 test('DEFAULT_BUBBLE_STYLE / DEFAULT_ANNOTATION_STYLE align with catalog defaults (incl. bubbleShadow/textShadow/nameFontWeight/nameFontFamily)', () => {
@@ -261,6 +282,10 @@ test('catalog field sets match JSON Schema properties (only documented non-style
   assert.deepEqual(Object.keys(schema.$defs.background.properties).filter((key) => !excluded.background.includes(key)).sort(), keysOf('background'));
   assert.deepEqual(Object.keys(schema.$defs.slide.properties).sort(), keysOf('slide'));
   assert.deepEqual(Object.keys(schema.$defs.fontPreset.properties).sort(), keysOf('font'));
+  assert.deepEqual(Object.keys(schema.properties.ui.properties).filter((key) => key.startsWith('bubbleSnapshot')).sort(), keysOf('snapshot'));
+  assert.equal(schema.properties.ui.properties.bubbleSnapshotBackgroundMode.default, 'project');
+  assert.deepEqual(schema.properties.ui.properties.bubbleSnapshotBackgroundMode.enum, ['project', 'transparent', 'solid', 'custom-image']);
+  assert.equal(schema.properties.ui.properties.bubbleSnapshotBackgroundBlur.maximum, 50);
 
   const schemaMaps = {
     speaker: schema.$defs.speaker.properties,
@@ -269,6 +294,7 @@ test('catalog field sets match JSON Schema properties (only documented non-style
     background: schema.$defs.background.properties,
     slide: schema.$defs.slide.properties,
     font: schema.$defs.fontPreset.properties,
+    snapshot: schema.properties.ui.properties,
   };
   for (const entry of STYLE_FIELDS) {
     const node = schemaMaps[entry.domain][entry.key];
@@ -347,11 +373,16 @@ test('validate covers every catalog field path (invalid sentinel on every field 
     doc.fontPresets.f[entry.key] = invalidValueFor(entry);
     expectedPaths.push(`fontPresets.f.${entry.key}`);
   }
+  doc.ui = {};
+  for (const entry of STYLE_FIELDS_BY_DOMAIN.snapshot) {
+    doc.ui[entry.key] = invalidValueFor(entry);
+    expectedPaths.push(`ui.${entry.key}`);
+  }
   const result = validateProjectDocument(doc, tmpRoot);
   const paths = new Set(result.errors.map((issue) => issue.path));
   const missing = expectedPaths.filter((issuePath) => !paths.has(issuePath));
   assert.deepEqual(missing, [], `validate missing error coverage for: ${missing.join(', ')}`);
-  assert.equal(result.errors.length >= 131, true);
+  assert.equal(result.errors.length >= STYLE_FIELDS.length, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -362,15 +393,17 @@ test('style list (catalog) returns grouped domains, markdown syntax table, annot
   assert.equal(json.ok, true);
   assert.equal(json.command, 'style');
   assert.equal(json.action, 'list');
-  assert.equal(json.fieldCount, 131);
+  assert.equal(json.fieldCount, 141);
   assert.equal(json.markdownCount, 7);
-  assert.deepEqual(Object.keys(json.domains).sort(), ['background', 'font', 'layout', 'markdown', 'slide', 'speaker', 'style']);
+  assert.deepEqual(Object.keys(json.domains).sort(), ['background', 'font', 'layout', 'markdown', 'slide', 'snapshot', 'speaker', 'style']);
   assert.equal(json.domains.speaker.fields.length, 8);
   assert.equal(json.domains.style.fields.length, 35);
   assert.equal(json.domains.layout.fields.length, 27);
   assert.equal(json.domains.background.fields.length, 7);
   assert.equal(json.domains.slide.fields.length, 48);
   assert.equal(json.domains.font.fields.length, 6);
+  assert.equal(json.domains.snapshot.fields.length, 10);
+  assert.equal(json.domains.snapshot.fields[0].path.startsWith('ui.bubbleSnapshot'), true);
   assert.equal(json.domains.markdown.syntax.length, 7);
   assert.equal(json.annotationDefaults.style.bgColor, '#111827');
   assert.ok(json.notes.some((note) => note.includes('ui.themeColor') && note.includes('bubbleSnapshot')));
@@ -836,7 +869,9 @@ test('validate emits unknown-field warnings with suggestions, no-op/limited-scop
   assert.ok(hasWarning(result.warnings, 'PROJECT_STYLE_FIELD_NO_EFFECT', 'background.slides[1].position'));
   assert.ok(result.warnings.some((warning) => warning.code === 'PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS' && warning.path === 'background.slides[0].audioVizSmoothing'));
   assert.ok(hasWarning(result.warnings, 'PROJECT_UI_ONLY_FIELD', 'ui.themeColor'));
-  assert.ok(hasWarning(result.warnings, 'PROJECT_UI_ONLY_FIELD', 'ui.bubbleSnapshotBackgroundBlur'));
+  // ui.bubbleSnapshot* fields are validated snapshot style fields now (not UI-only warnings).
+  assert.equal(result.warnings.some((warning) => warning.path === 'ui.bubbleSnapshotBackgroundBlur'), false);
+  assert.equal(result.errors.some((error) => error.path === 'ui.bubbleSnapshotBackgroundBlur'), false);
   assert.equal(result.warnings.some((warning) => warning.path === 'ui.someUiState'), false, 'unknown ui keys are not warned');
   assert.equal(result.warnings.some((warning) => warning.path === 'topLevelTypo'), false, 'unknown top-level keys are not warned');
 
@@ -1217,4 +1252,105 @@ test('style CLI follows single-JSON envelopes and 0/1/2 exit codes; help lists s
   assert.match(humanList.stdout, /speaker: 8 fields/);
   const humanGet = runCli(['style', 'get', file, 'speakers.A.style.bgColor']);
   assert.match(humanGet.stdout, /affects render: yes/);
+});
+
+// ---------------------------------------------------------------------------
+// 7. ui.bubbleSnapshot* (snapshot / long-image domain)
+// ---------------------------------------------------------------------------
+test('ui.bubbleSnapshot* fields are listable/gettable/settable/resettable with validation', () => {
+  const file = writeProject('snapshot-style', minimalDoc());
+  const before = fs.readFileSync(file, 'utf8');
+
+  const catalog = runJson(['style', 'list', '--domain', 'snapshot', '--json']);
+  assert.equal(catalog.ok, true);
+  assert.deepEqual(Object.keys(catalog.domains), ['snapshot']);
+  assert.equal(catalog.domains.snapshot.fields.length, 10);
+  assert.ok(catalog.domains.snapshot.fields.every((field) => field.path.startsWith('ui.bubbleSnapshot')));
+
+  const listFile = runJson(['style', 'list', file, '--domain', 'snapshot', '--json']);
+  assert.equal(listFile.items.length, 10);
+  const modeItem = listFile.items.find((item) => item.path === 'ui.bubbleSnapshotBackgroundMode');
+  assert.equal(modeItem.explicit, false);
+  assert.equal(modeItem.default, 'project');
+  assert.equal(modeItem.effective, 'project');
+  assert.equal(modeItem.affectsRender, true);
+  assert.equal(listFile.items.find((item) => item.path === 'ui.bubbleSnapshotExportScale').default, 1);
+
+  const effective = runJson(['style', 'get', file, 'ui.bubbleSnapshotBackgroundMode', '--effective', '--json']);
+  assert.equal(effective.explicit, false);
+  assert.equal(effective.value, 'project');
+  assert.equal(effective.defaultValue, 'project');
+  assert.equal(effective.field.domain, 'snapshot');
+  assert.equal(effective.field.path, 'ui.bubbleSnapshotBackgroundMode');
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'get/list must not write');
+
+  const setMode = runJson(['style', 'set', file, 'ui.bubbleSnapshotBackgroundMode', 'transparent', '--json']);
+  assert.equal(setMode.ok, true);
+  assert.equal(setMode.path, 'ui.bubbleSnapshotBackgroundMode');
+  assert.equal(setMode.value, 'transparent');
+  assert.equal(setMode.changed, true);
+  assert.equal(setMode.valid, true);
+  assert.equal(setMode.affectedRender, true);
+  assert.equal(setMode.warnings.some((warning) => warning.code === 'PROJECT_UI_ONLY_FIELD'), false);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).ui.bubbleSnapshotBackgroundMode, 'transparent');
+
+  const setBatch = runJson([
+    'style', 'set-batch', file, '--json-patch',
+    JSON.stringify({ 'ui.bubbleSnapshotBackgroundColor': '#112233', 'ui.bubbleSnapshotExportScale': 1.5, 'ui.bubbleSnapshotBackgroundBlur': 12 }),
+    '--json',
+  ]);
+  assert.equal(setBatch.ok, true);
+  assert.equal(setBatch.changed, true);
+  const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(written.ui.bubbleSnapshotBackgroundColor, '#112233');
+  assert.equal(written.ui.bubbleSnapshotExportScale, 1.5);
+  assert.equal(written.ui.bubbleSnapshotBackgroundBlur, 12);
+  assert.equal(written.metaNote.preserveMe, true, 'unknown fields preserved');
+
+  const beforeInvalid = fs.readFileSync(file, 'utf8');
+  const badEnum = runJson(['style', 'set', file, 'ui.bubbleSnapshotBackgroundMode', 'neon', '--json'], { expectStatus: 1 });
+  assert.equal(badEnum.error.code, 'PROJECT_INVALID_VALUE');
+  assert.equal(badEnum.error.path, 'ui.bubbleSnapshotBackgroundMode');
+  const badRange = runJson(['style', 'set', file, 'ui.bubbleSnapshotExportScale', '9', '--json'], { expectStatus: 1 });
+  assert.equal(badRange.error.code, 'PROJECT_INVALID_VALUE');
+  assert.equal(badRange.error.path, 'ui.bubbleSnapshotExportScale');
+  const badColor = runJson(['style', 'set', file, 'ui.bubbleSnapshotBackgroundColor', 'notacolor', '--json'], { expectStatus: 1 });
+  assert.equal(badColor.error.code, 'PROJECT_INVALID_VALUE');
+  const badType = runJson(['style', 'set', file, 'ui.bubbleSnapshotBackgroundBlur', '"thick"', '--json'], { expectStatus: 1 });
+  assert.equal(badType.error.code, 'PROJECT_INVALID_TYPE');
+  assert.equal(fs.readFileSync(file, 'utf8'), beforeInvalid, 'invalid style set must not write');
+
+  const typo = runJson(['style', 'set', file, 'ui.bubbleSnapshotBackgroundColr', '#000000', '--json'], { expectStatus: 1 });
+  assert.equal(typo.error.code, 'STYLE_UNKNOWN_FIELD');
+  assert.equal(typo.error.didYouMean, 'ui.bubbleSnapshotBackgroundColor');
+  const uiOther = runJson(['style', 'get', file, 'ui.themeColor', '--json'], { expectStatus: 1 });
+  assert.equal(uiOther.error.code, 'STYLE_UNKNOWN_FIELD');
+  const rootSuggestion = runJson(['style', 'get', file, 'bubbleSnapshotBackgroundMode', '--json'], { expectStatus: 1 });
+  assert.equal(rootSuggestion.error.didYouMean, 'ui.bubbleSnapshotBackgroundMode');
+
+  const reset = runJson(['style', 'reset', file, 'ui.bubbleSnapshotBackgroundMode', '--json']);
+  assert.equal(reset.ok, true);
+  assert.equal(reset.changed, true);
+  assert.equal(reset.removed, true);
+  assert.equal(reset.explicit, false);
+  assert.equal(reset.effectiveValue, 'project');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).ui.bubbleSnapshotBackgroundMode, undefined);
+
+  // validate: wrong types/ranges/enums produce errors at exact ui.<field> paths; no UI-only warning.
+  const badDoc = minimalDoc();
+  badDoc.ui = {
+    bubbleSnapshotBackgroundMode: 'bogus',
+    bubbleSnapshotBackgroundBlur: 99,
+    bubbleSnapshotExportScale: 'x',
+    bubbleSnapshotCustomBackgroundImage: 'assets/missing-bg.png',
+    themeColor: '#545454',
+  };
+  const validated = validateProjectDocument(badDoc, tmpRoot);
+  const errPaths = new Set(validated.errors.map((issue) => issue.path));
+  assert.ok(errPaths.has('ui.bubbleSnapshotBackgroundMode'));
+  assert.ok(errPaths.has('ui.bubbleSnapshotBackgroundBlur'));
+  assert.ok(errPaths.has('ui.bubbleSnapshotExportScale'));
+  assert.ok(validated.warnings.some((warning) => warning.code === 'PROJECT_MISSING_ASSET' && warning.path === 'ui.bubbleSnapshotCustomBackgroundImage'));
+  assert.ok(validated.warnings.some((warning) => warning.code === 'PROJECT_UI_ONLY_FIELD' && warning.path === 'ui.themeColor'));
+  assert.equal(validated.warnings.some((warning) => warning.path.startsWith('ui.bubbleSnapshot') && warning.code === 'PROJECT_UI_ONLY_FIELD'), false);
 });

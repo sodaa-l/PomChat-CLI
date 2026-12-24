@@ -41,17 +41,43 @@ node bin/pomchat.mjs from-subs subtitles.ass -o my-video --audio voice.m4a --for
 node bin/pomchat.mjs import-subs my-video/project.pomchat subtitles.srt --replace --json
 node bin/pomchat.mjs import-subs my-video/project.pomchat captions.lrc --speaker Narrator --tail 2.5 --json
 
+# 带 ASS 样式：映射 [V4+ Styles] 到 speaker.style（仅 .ass；注释样式 → annotation）
+node bin/pomchat.mjs from-subs styled.ass --ass-styles -o styled-video --title "Styled" --json
+node bin/pomchat.mjs import-subs my-video/project.pomchat styled.ass --replace --ass-styles --json
+
+# 反向导出 ASS（上游格式；-o 必填；--range 只导出区间内字幕并裁剪平移到 0）
+node bin/pomchat.mjs export-ass my-video/project.pomchat -o out.ass --json
+node bin/pomchat.mjs export-ass my-video/project.pomchat -o clip.ass --range 1-2.5 --json
+
 # 之后照常 validate → info → still --frame → render
 node bin/pomchat.mjs validate my-video/project.pomchat --json
 node bin/pomchat.mjs info my-video/project.pomchat --json
 ```
+
+- **`--ass-styles`（仅 `.ass`；`.srt`/`.lrc` 报 `CLI_USAGE` 退出 2）**：按上游映射
+  `OutlineColour.hex`→`bgColor`（缺省 `#2563eb`/注释 `#111827`）、`PrimaryColour.hex`→`textColor/nameColor`、
+  `OutlineColour.hex`→`avatarBorderColor/nameStrokeColor`、`Outline`→`nameStrokeWidth/borderWidth`（round，>0）、
+  `BackColour.hex`/透明度→`borderColor/borderOpacity`、`OutlineColour` 透明度（ASS alpha 反转，缺省 0.9）→
+  `opacity`、`Fontname`→`fontFamily`。已有 speaker 的 style 浅合并（映射字段覆盖，其余保留）；新 speaker 只写
+  映射字段；样式名/标签含 `注释` → annotation（新建 id `ANNOTATION`，side center）。多学样取最频繁并 warning
+  `SUBS_MULTIPLE_ASS_STYLES`；未知样式回退默认 + `SUBS_UNKNOWN_ASS_STYLE`；无样式表 → `SUBS_NO_STYLES`（退出 1）。
+  `Fontsize/Bold/Shadow/Alignment/Margins` 只解析不映射（上游行为）；不写 `ui.presets` 的 `ASS:<Style>:<epoch>`。
+  JSON 追加 `stylesMapped`/`assStylesParsed`/`styleMappings`（不带该选项时不出现）。不带选项行为与旧版完全一致。
+- **`export-ass`**：`[Script Info]` + 23 列 `[V4+ Styles]` + `[Events]`（UTF-8 BOM + CRLF）。`Fontname`←
+  `fontFamily` 首字体、`Fontsize`←`fontSize`、`Primary/Secondary`←`textColor`、`OutlineColour`←`bgColor`+`opacity`、
+  `BackColour`←`borderColor`+`borderOpacity`、`Bold`←`fontWeight`、`Outline`←`borderWidth`、`Shadow`←`shadowSize`、
+  `Alignment`←普通 `side`（1/2/3）或注释 `annotationAlign`（`annotationPosition:top` 时 +6）、`MarginL/R`←
+  `margin`、`MarginV`←`paddingY`。同名不同样式加 `_2`；空文本跳过；`visible:false` 输出 `Comment:`；
+  Markdown 原样保留（换行→`\N`）。`--range s-e` 只导出重叠字幕并裁剪平移到 0；`-o` 必填、原子写、自动建父目录。
+  JSON：`outputPath/title/dimensions/range/styles/styleNames/dialogues/comments/events/bytes/warnings`。
 
 - **时间**：毫秒精度；`--offset <sec>` 整体平移（可负；start<0 夹到 0 并 `SUBS_TIME_CLAMPED` warning，end<=0
   丢弃）；LRC 最后一条持续 `--tail <sec>`（默认 3s），同一开始时间的多行（原文+译文）合并为一条。
 - **说话人**：ASS 优先 Name（空/`Default`/纯数字回退 Style），SRT/LRC 用 `--speaker` 或默认 `Speaker A`（id `A`）；
   同名合并；新说话人 id 取 ASCII 标签或 `S1/S2…`，不写 style 用组合默认样式，side 按新增顺序 left/right 交替。
 - **文本**：去掉 ASS `{...}` 标签、`\N`/`\n`→换行、`\h`→空格；SRT 去掉 `<i>/<b>/<font>` 等标签并保留多行；
-  保留 `**Markdown**`。ASS 样式/定位/特效、SRT 颜色、LRC 逐字高亮**不保留**。
+  保留 `**Markdown**`。不加 `--ass-styles` 时 ASS 样式/定位/特效、SRT 颜色、LRC 逐字高亮**不保留**；加了
+  `--ass-styles` 只映射上述颜色/透明度/描边/字体字段，字号/粗体/阴影/对齐/边距仍不映射。
 - **坑**：支持 `.ass`/`.srt`/`.lrc`（不含 `.ssa`/`.vtt`，其他扩展名 `CLI_USAGE` 退出 2）；仅 UTF-8；
   已有非空 content 未 `--replace` → `CLI_CONTENT_EXISTS`；目标工程/同名音频已存在未 `--force` →
   `CLI_TARGET_EXISTS`；`from-subs` 模板固定 1280x720/30fps（需要其他尺寸/fps 生成后编辑工程）；
@@ -98,14 +124,14 @@ node bin/pomchat.mjs info my-video/project.pomchat --json
 ## 3. 样式调整（`style` 命令）
 
 像桌面版设置面板一样：**先发现/查询 → 再安全逐项设置或套用预设 → validate → still 抽帧确认**。
-131 个样式字段的完整表、默认值、范围、作用域与 Markdown 语法见 [`STYLE_REFERENCE.md`](STYLE_REFERENCE.md)；
+141 个样式字段的完整表、默认值、范围、作用域与 Markdown 语法见 [`STYLE_REFERENCE.md`](STYLE_REFERENCE.md)；
 目录的机器可读版本用 `style list --json`。**不要凭空猜字段名**——拼错会被 `style set` 拒绝并给 `didYouMean`，
 直接写 JSON 时 `validate` 也会给 `PROJECT_UNKNOWN_STYLE_FIELD` warning。
 
 ```bash
 # 1) 发现：全部可调项（目录，不需工程）；字段按域分组
 node bin/pomchat.mjs style list --json
-node bin/pomchat.mjs style list --domain style --json         # speaker|style|layout|background|slide|font|markdown|all
+node bin/pomchat.mjs style list --domain style --json         # speaker|style|layout|background|slide|font|snapshot|markdown|all
 node bin/pomchat.mjs style list --domain markdown --json      # 7 条气泡内联 Markdown 语法
 # 2) 查询：当前工程的显式值/默认值/生效值（配 --speaker <id> / --slide <n> 可过滤）
 node bin/pomchat.mjs style list my-video/project.pomchat --json
@@ -148,7 +174,7 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
   （**无 `dryRun`，也不支持 `--dry-run`**）；`preset apply` 有 `changed/valid/errors/warnings`（无 `dryRun/affectedRender`，
   另有 `source/target/appliedPaths/appliedLayoutPaths`）；`preset save` 有 `overwritten/valid/errors/warnings`；
   `preset export` 无 `valid/warnings`；`preset import` 有 `imported/valid/errors/warnings`。
-- **目录字段分布（131 项 + 7 Markdown）**：speaker 顶层 8、speaker.style 35、chatLayout 27、background 7、
+- **目录字段分布（141 项 + 7 Markdown）**：speaker 顶层 8、speaker.style 35、chatLayout 27、background 7、
   slides[] 48（image/text/audio-viz 共用）、fontPresets 6。`style list --json` 每项给 `affectsRender/scopeNotes/defaultNote`。
 - **无效果/限作用域字段会 warning 但允许写**：
   - `PROJECT_STYLE_FIELD_NO_EFFECT`：`style.scale`（上游保留字段，渲染器不读）、`speaker.theme`（被默认样式遮蔽）、
@@ -199,7 +225,9 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
   `save` 写 `ui.presets`/`ui.annotationPresets`（同样合并全部默认键）；`export` 输出
   `{"speakers":{...},"annotations":{...}}`；`import` 兼容该格式、`ui.presets`/`ui.annotationPresets`、顶层
   `annotations`、工程 `speakers`/扁平 map，重名加 ` (2)`。
-- **明确排除**：气泡长图 snapshot、ASS 样式自动映射/反向导出不在 `style` 命令范围（`assPath`/`subtitleFormat` 仍为元数据）。
+- **能力范围**：气泡长图 snapshot 已支持（`ui.bubbleSnapshot*` 10 字段，`style list --domain snapshot`，`pomchat snapshot`）；
+  ASS 样式映射/导出已支持（`--ass-styles`、`export-ass`；`assPath`/`subtitleFormat` 仍只是元数据）。剩余范围外：
+  桌面 UI 交互、`still --transparent`。
 - **常见配方**：深色玻璃 `preset apply dark-glass --speaker A --with-layout`；顶部注释 `preset apply top-annotation --annotation`；
   等宽紧凑 `preset apply minimal-mono --speaker A --with-layout`；多轨见上；更多见 `STYLE_REFERENCE.md` 的“常见配方”。
 
@@ -247,6 +275,54 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
 - **取消**：`render`/`still` 运行中收到 SIGINT/SIGTERM → 清理临时文件、无最终产物、退出码 130，JSON 错误码
   `EXPORT_CANCELLED`。重复信号安全。其他命令是同步短操作，无需取消。
 
+## 4.5 气泡长图（`snapshot`，PNG 长图，不是视频抽帧）
+
+`still` 是视频某一帧；`snapshot` 把 `content[]` 中选中字幕的气泡竖排成一张 PNG 长图（背景、头像、注释、
+Markdown/内联图片），使用两遍渲染（测高 + 按 `--scale` 终稿绘制），不需要音频。
+
+```bash
+# 默认 project 背景 + 全部可见字幕（≤100 条）
+node bin/pomchat.mjs snapshot examples/demo/demo.pomchat -o .tmp/snap.png --json
+
+# 透明 PNG（RGBA）+ 缩放
+node bin/pomchat.mjs snapshot my-video/project.pomchat -o .tmp/snap-t.png --background-mode transparent --scale 1.5 --json
+
+# 区间/数量/跳过注释/纯色背景（命令行覆盖，不写工程）
+node bin/pomchat.mjs snapshot my-video/project.pomchat -o .tmp/snap-s.png \
+  --range 0-2 --limit 20 --exclude-annotations \
+  --background-mode solid --background-color "#112233" --json
+
+# 持久化长图样式（ui.bubbleSnapshot* 10 字段，可用 style list/get/set/set-batch/reset）
+node bin/pomchat.mjs style list my-video/project.pomchat --domain snapshot --json
+node bin/pomchat.mjs style set my-video/project.pomchat ui.bubbleSnapshotBackgroundMode transparent --json
+```
+
+- **选项**：`-o/--output <out.png>`（必填，自动建父目录，原子替换）；`--range s-e`（只选重叠字幕，不平移）；
+  `--limit 1-100`（默认 100；选中数超过 limit 或上限 → `SNAPSHOT_TOO_MANY_SUBTITLES`）；`--exclude-annotations`；
+  `--background-mode project|transparent|solid|custom-image`；`--background-color <css>`；
+  `--custom-background <path|url>`；`--background-sizing fit-width|tile`；`--tile-align left|center|right`；
+  `--background-blur 0-50`（默认 8）；`--background-brightness 0.1-2`（默认 1）；`--side-padding 0-160`（默认 40）；
+  `--bubble-width 30-95`（默认 70）；`--scale 0.5-3`（默认 1）；`--json`；`--help`。不传覆盖时读取工程
+  `ui.bubbleSnapshot*`（默认值见 `style list --domain snapshot`）。
+- **背景模式**：`project`（工程背景图/默认深色 `#0f172a`，`ui.isDarkMode:false` 用浅色 `#f8fafc`；视频背景忽略）；
+  `transparent`（透明 RGBA PNG，PNG colorType 6）；`solid`（纯色）；`custom-image`（自定义图片，支持 `fit-width`
+  纵向重复或 `tile` 平铺 + 对齐 + blur/brightness）。背景图片缺失时 warning 并回退底色。
+- **JSON**：成功 `{ok:true,command:"snapshot",project,success,outputPath,width,height,snapshotWidth,snapshotHeight,
+  exportScale,contentWidth,canvasWidth,subtitleCount,subtitles:[{index,start,end,speaker,isAnnotation}],range,limit,
+  style,backgroundImageSrc,elapsedMs,workerElapsedMs,browserGl,message,warnings}`；失败
+  `{ok:false,command:"snapshot",error:{code,message,path?,value?,selectedCount?,limit?,maxLimit?}}`。退出码沿用
+  0/1/2；`--json` 可前置/后置；`snapshot --help --json` 输出 `{ok:true,command:"help",help:"..."}`（与顶层 help
+  契约一致）。非 JSON 进度写 stderr、摘要写 stdout。
+- **错误码（退出 1）**：`SNAPSHOT_INVALID_OUTPUT`（非 `.png` 或缺 `-o` 为空等）、`SNAPSHOT_EMPTY`（无可见字幕/无重叠）、
+  `SNAPSHOT_INVALID_RANGE`、`SNAPSHOT_INVALID_LIMIT`、`SNAPSHOT_TOO_MANY_SUBTITLES`（含 `selectedCount/limit/maxLimit`）、
+  `SNAPSHOT_INVALID_STYLE`（含 `path:"ui.bubbleSnapshot..."`）、`SNAPSHOT_TOO_LARGE`、`SNAPSHOT_HEIGHT_MEASURE_FAILED`、
+  `SNAPSHOT_RENDER_FAILED`；用法错误 `CLI_USAGE`（退出 2）；核心 API 取消 `EXPORT_CANCELLED`。
+- **限制 / 与 still 区别**：只输出 PNG（无视频/HTML/剪贴板/交互式选择）；最多 100 条字幕；输出任一边 ≤16384px、
+  总像素 ≤64,000,000（超限 `SNAPSHOT_TOO_LARGE`）；GIF/视频头像在静态长图中只取单帧（视频头像偏差约 ≤1/30s）；
+  头像加载失败回退占位 SVG、内联图片失败替换透明像素；默认包含注释字幕（桌面选择器默认排除，可用
+  `--exclude-annotations` 对齐）；不要求音频，缺失音频不阻塞。桌面保存 `.pomchat` 会剥离 `ui`（含
+  `ui.bubbleSnapshot*`）。
+
 ## 6. 常见错误与排查
 
 | 现象 | 原因 / 处理 |
@@ -259,6 +335,9 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
 | 退出 1 `PROJECT_NOT_FOUND` / `PROJECT_INVALID_JSON` / `PROJECT_INVALID_SHAPE` | 工程路径/内容问题；`validate` 会以校验报告形状返回 |
 | 退出 1 `PROJECT_MISSING_AUDIO` | 本地 `audioPath` 不存在；改为空串（静音）或提供文件 |
 | 退出 1 `SUBS_NOT_FOUND` / `SUBS_EMPTY` / `SUBS_INVALID_FORMAT` | 字幕文件不可读 / 空或全部条目被丢弃 / 不是合法 ASS/SRT/LRC；检查内容或重新导出字幕 |
+| 退出 1 `SUBS_NO_STYLES` | 对 ASS 用了 `--ass-styles` 但文件没有 `[V4+ Styles]`/`[V4 Styles]` 的 `Style:` 行；去掉选项或换带样式字幕 |
+| warning `EXPORT_ASS_SKIPPED_CONTENT` | `export-ass` 跳过 `content` 中非对象或 `start/end` 非法的条目；检查对应 `path` |
+| warning `SUBS_MULTIPLE_ASS_STYLES` / `SUBS_UNKNOWN_ASS_STYLE` | 同一说话人用了多个 ASS 样式（取最频繁）或引用样式未定义（回退默认映射） |
 | 退出 1 `CLI_CONTENT_EXISTS` | `import-subs` 目标已有非空 content；加 `--replace` 或换工程 |
 | 退出 1 `STYLE_UNKNOWN_FIELD` / `STYLE_INVALID_PATH` | `style` 路径拼错/父对象不存在；看 `error.didYouMean`，用 `style list --json` 查路径；不会凭空创建 speaker/slide/fontPreset |
 | 退出 1 `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` | 预设名不存在（看 didYouMean）或 scope 不匹配（`top-annotation` 只能用于注释）；`style preset list [<project>]` 查看内置/项目预设（`show` 仅内置） |
@@ -267,6 +346,10 @@ node bin/pomchat.mjs style preset import my-video/project.pomchat presets.json -
 | warning `PROJECT_UNKNOWN_STYLE_FIELD` | 样式命名空间内字段拼错；按 message 的 didYouMean 修正（仍 valid，但该字段被忽略） |
 | warning `PROJECT_STYLE_FIELD_NO_EFFECT` / `_LIMITED_SCOPE` | 字段无渲染效果/仅特定范围生效；核对 `affectsRender` 与 `scopeNotes`（如 `style.scale`、普通说话人 `margin/maxWidth/animationStyle`、`showMeta:false`、slide `fit/position`） |
 | 退出 1 `PROJECT_SUBTITLES_NOT_IMPORTED` | `content[]` 为空但 `assPath` 非空；用 `import-subs` 导入字幕 |
+| 退出 1 `SNAPSHOT_INVALID_OUTPUT` / `SNAPSHOT_EMPTY` | snapshot 输出不是 `.png`/无 -o / 无可选字幕（可用 `--range` 缩小或检查 `visible`） |
+| 退出 1 `SNAPSHOT_TOO_MANY_SUBTITLES` / `SNAPSHOT_INVALID_LIMIT` | 选中字幕超过 100 或 `--limit`（看 `selectedCount/limit/maxLimit`）；用 `--range` 缩小或调大 `--limit`（≤100） |
+| 退出 1 `SNAPSHOT_INVALID_STYLE` / `SNAPSHOT_TOO_LARGE` | 背景模式/颜色/范围/倍率非法（看 `error.path`）或输出超过 16384px/64MP；降低 `--scale`/留白/宽度 |
+| 退出 1 `SNAPSHOT_INVALID_RANGE` / `SNAPSHOT_HEIGHT_MEASURE_FAILED` / `SNAPSHOT_RENDER_FAILED` | range 非法 / 测高失败 / 渲染失败（常含 worker 日志） |
 | 退出 130 `EXPORT_CANCELLED` | 收到 SIGINT/SIGTERM；非故障 |
 | 渲染失败 `RENDER_FAILED` | 看 `error.message`（常含 worker 日志）；先试 `still` 缩小问题，或 `--hardware cpu` |
 | 无浏览器 / 首次很慢 | 运行 `doctor --ensure-browser` 预下载，或设置 `POMCHAT_BROWSER_EXECUTABLE` |

@@ -102,7 +102,7 @@ const appendWorkerLog = (current: string, chunk: Buffer | string): string => {
   return `${combined.slice(0, headLength)}${WORKER_LOG_TRUNCATION_MARKER}${combined.slice(-tailLength)}`;
 };
 
-const runWorkerExport = (
+export const runWorkerExport = (
   workerPath: string,
   message: Record<string, unknown>,
   onProgress?: (payload: ProgressPayload) => void,
@@ -228,6 +228,14 @@ const runWorkerExport = (
         return;
       }
       const detail = [message.payload?.message, workerStdErr.trim() || '', workerStdOut.trim() || ''].filter(Boolean).join('\n');
+      if (message.type === 'error' && typeof message.payload?.code === 'string') {
+        // Preserve structured error codes raised by the worker (e.g. SNAPSHOT_TOO_LARGE).
+        const coded = new Error(message.payload?.message || detail || 'Export failed') as Error & { cancelled?: boolean; code?: string };
+        coded.code = message.payload.code;
+        finishReject(coded);
+        worker.kill();
+        return;
+      }
       const error = new Error(detail || 'Export failed') as Error & { cancelled?: boolean };
       error.cancelled = false;
       finishReject(error);

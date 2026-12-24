@@ -3,6 +3,7 @@
 - 状态：已采纳（第二阶段样式控制）
 - 日期：2026-12-24
 - 相关：决策 04（工程 JSON 与资源路径）、07（CLI/Schema 契约）、09（字幕导入）、`src/schema/style-catalog.ts`、`src/schema/style-presets.ts`、`src/schema/project-schema.ts`、`src/core/style.ts`、`src/cli/style-commands.ts`、`src/cli/errors.ts`、`src/core/validate.ts`、`src/core/project.ts`、`src/core/media-prep.ts`
+- 后续更新（2026-12-25）：本决策中"不实现气泡长图 snapshot / ASS 样式自动映射与反向导出"的排除说明已被**决策 12**（`pomchat snapshot` + `ui.bubbleSnapshot*` 10 字段，样式目录扩到 **141** 字段，域 `snapshot`）与**决策 11**（`--ass-styles` / `export-ass`）实现；下文保留为当时设计/验收记录。`docs/STYLE_REFERENCE.md` 已由更新后的生成器重新生成（含 snapshot 域）。
 
 ## 背景
 

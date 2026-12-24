@@ -32,12 +32,14 @@ npm link
 | 命令 | 作用 | 是否启动浏览器/渲染 | 主要选项 |
 | --- | --- | --- | --- |
 | `init [<dir-or-file>]` | 生成最小完整可校验工程 | 否 | `--name` `--audio` `--force` `--json` |
-| `import-subs <project> <subtitle>` | 解析 ASS/SRT/LRC 写入工程 `content[]` 并合并 `speakers` | 否 | `--replace` `--speaker` `--offset` `--tail` `--json` |
-| `from-subs <subtitle>` | 从字幕一条命令生成完整可渲染工程（可选复制音频） | 否（`--audio` 用 ffprobe 探测时长） | `-o` `--audio` `--title` `--speaker` `--offset` `--tail` `--force`/`--replace` `--json` |
+| `import-subs <project> <subtitle>` | 解析 ASS/SRT/LRC 写入工程 `content[]` 并合并 `speakers`；`--ass-styles` 把 ASS 样式映射进 `speaker.style` | 否 | `--replace` `--ass-styles` `--speaker` `--offset` `--tail` `--json` |
+| `from-subs <subtitle>` | 从字幕一条命令生成完整可渲染工程（可选复制音频；`--ass-styles` 映射 ASS 样式） | 否（`--audio` 用 ffprobe 探测时长） | `-o` `--audio` `--title` `--ass-styles` `--speaker` `--offset` `--tail` `--force`/`--replace` `--json` |
+| `export-ass <project> -o <out.ass>` | 由 `speakers.*.style` + `content[]` 导出上游格式 ASS（Script Info / V4+ Styles / Events） | 否 | `-o` `--range` `--json` |
+| `snapshot <project> -o <out.png>` | 渲染选中字幕气泡的竖排长图 PNG（背景 project/transparent/solid/custom-image，两遍 renderStill） | 是（首次自动下载浏览器/构建 snapshot bundle） | `--range` `--limit` `--exclude-annotations` `--background-mode` `--scale` 等（见下） `--json` |
 | `validate <project>` | 纯静态校验，一次收集全部 errors/warnings | 否 | `--json` |
 | `info <project>` | 工程摘要（时长/帧数/字幕/说话人/图层/导出字段） | 否 | `--json` |
 | `schema` | 输出自包含 JSON Schema（draft 2020-12） | 否 | `--out <file>` `--json` |
-| `style list [<project>]` | 样式目录（131 字段 + 7 Markdown 语法）；传工程展开 explicit/value/default/effective/source | 否 | `--domain` `--speaker` `--slide` `--json` |
+| `style list [<project>]` | 样式目录（141 字段 + 7 Markdown 语法，含 snapshot 域 `ui.bubbleSnapshot*`）；传工程展开 explicit/value/default/effective/source | 否 | `--domain` `--speaker` `--slide` `--json` |
 | `style get <project> <path>` | 查询单个样式字段（默认/显式/生效值） | 否 | `--effective` `--json` |
 | `style set <project> <path> <value>` | 安全逐项设置（写前校验、原子替换、保留格式/未知字段） | 否 | `--dry-run` `--json` |
 | `style set-batch <project>` | 原子批量设置多字段（路径映射或嵌套 patch） | 否 | `--json-patch` `--dry-run` `--json` |
@@ -54,10 +56,22 @@ npm link
 
 | 选项 | 适用命令 | 说明 |
 | --- | --- | --- |
-| `-o, --output <file>` | `render` `still` `from-subs` | 输出文件（`render`/`still`，父目录自动创建、`.part` 原子替换）；`from-subs` 的目标目录或工程文件路径 |
+| `-o, --output <file>` | `render` `still` `from-subs` `export-ass` `snapshot` | 输出文件（父目录自动创建；`render`/`still`/`export-ass`/`snapshot` 同目录 `.part` 原子替换）；`from-subs` 的目标目录或工程文件路径；`snapshot` 必须 `.png`（否则 `SNAPSHOT_INVALID_OUTPUT`） |
 | `--time <seconds>` | `still` | 导出区间内的秒数（默认 0）；`frame = clamp(round(time×fps), 0, 末帧)` |
 | `--frame <n>` | `still` | 精确 composition 帧号（整数 ≥ 0），与 `--time` 互斥；越界报 `CLI_TIME_OUT_OF_RANGE` |
-| `--range <start-end>` | `render` `still` | 覆盖工程 `exportRange`（秒，如 `1-3.5`）；`still` 的 `--time` 相对区间起点 |
+| `--range <start-end>` | `render` `still` `export-ass` `snapshot` | `render`/`still`：覆盖工程 `exportRange`（秒，如 `1-3.5`，`still` 的 `--time` 相对区间起点）；`export-ass`：只导出与区间重叠的字幕，裁剪并平移到 0；`snapshot`：只选与区间重叠的可见字幕（不重定位时间） |
+| `--limit <n>` | `snapshot` | 最多选入的字幕条数（1–100，默认 100）；超上限或选中数超过 limit 报 `SNAPSHOT_TOO_MANY_SUBTITLES` / `SNAPSHOT_INVALID_LIMIT` |
+| `--exclude-annotations` | `snapshot` | 跳过 `type:"annotation"` 说话人（默认包含注释字幕，与视频一致） |
+| `--background-mode <mode>` | `snapshot` | `project`（默认）`transparent`（透明 PNG）`solid` `custom-image` |
+| `--background-color <css>` | `snapshot` | `solid` 模式背景色（默认 `#0F172A`） |
+| `--custom-background <path\|url>` | `snapshot` | `custom-image` 模式背景图（相对工程目录；缺失 warning 回退底色） |
+| `--background-sizing <mode>` | `snapshot` | `fit-width`（默认，宽度铺满纵向重复）或 `tile`（原尺寸平铺） |
+| `--tile-align <align>` | `snapshot` | `tile` 模式水平对齐 `left\|center\|right`（默认 `center`） |
+| `--background-blur <0-50>` | `snapshot` | 背景图模糊 px（默认 8，仅图片背景生效） |
+| `--background-brightness <0.1-2>` | `snapshot` | 背景图亮度（默认 1，仅图片背景生效） |
+| `--side-padding <0-160>` | `snapshot` | 左右留白 px（默认 40） |
+| `--bubble-width <30-95>` | `snapshot` | 气泡最大宽度百分比（默认 70） |
+| `--scale <0.5-3>` | `snapshot` | 导出缩放倍率（默认 1；输出宽高 = `round(布局尺寸 × scale)`） |
 | `--quality fast\|balance\|high` | `render` | 覆盖 `exportQuality`（crf 28/20/14，preset fast/veryfast/ultrafast） |
 | `--hardware auto\|gpu\|cpu` | `render` | 覆盖 `exportHardware`；失败按上游策略回退 |
 | `--concurrency <n>` | `render` | 正整数，覆盖并发帧渲染数（并行分段时被夹取到每段上限） |
@@ -66,11 +80,12 @@ npm link
 | `--audio <path>` | `init` `from-subs` | 校验源文件存在并复制到 `<project>/assets/<basename>`，写入相对 `audioPath`；`from-subs` 另用 ffprobe 探测时长扩展 `exportRange` |
 | `--force` | `init` `from-subs` | 允许覆盖已有工程文件/同名音频资产（默认报 `CLI_TARGET_EXISTS`，退出 1） |
 | `--replace` | `import-subs` `from-subs` | `import-subs`：允许覆盖已有非空 `content[]`（默认 `CLI_CONTENT_EXISTS`，退出 1）；`from-subs`：`--force` 的别名 |
+| `--ass-styles` | `import-subs` `from-subs` | 仅 `.ass`（SRT/LRC 报 `CLI_USAGE` 退出 2）：解析 `[V4+ Styles]`/`[V4 Styles]` 并按上游映射写入 `speaker.style`；映射字段覆盖、其余保留；样式名/标签含 `注释` 判为 annotation |
 | `--speaker <name>` | `import-subs` `from-subs` | SRT/LRC 单说话人名字（默认 `Speaker A`→id `A`）；ASS 强制所有行使用该说话人 |
 | `--offset <sec>` | `import-subs` `from-subs` | 整体平移字幕时间（可负；平移后 start<0 夹到 0 并 warning，end<=0 丢弃） |
 | `--tail <sec>` | `import-subs` `from-subs` | LRC 最后一条持续秒数（默认 3，必须 > 0；ASS/SRT 忽略） |
 | `--out <file>` | `schema` | 写 Schema 文件（自动建父目录）；失败报 `CLI_OUTPUT_WRITE_FAILED`（退出 1） |
-| `--domain <name>` | `style list` | `speaker\|style\|layout\|background\|slide\|font\|markdown\|all`（默认 `all`） |
+| `--domain <name>` | `style list` | `speaker\|style\|layout\|background\|slide\|font\|snapshot\|markdown\|all`（默认 `all`；`snapshot` 为 10 个 `ui.bubbleSnapshot*` 长图字段） |
 | `--slide <index>` | `style list` | 过滤 `background.slides[index]`（0 起；需传工程） |
 | `--effective` | `style get` | `value` 返回生效值（默认合并后），另附 `explicitValue` |
 | `--dry-run` | `style set` `style set-batch` | 校验并返回 `changed/dryRun/valid/...`，不写文件 |
@@ -129,6 +144,15 @@ node bin/pomchat.mjs from-subs subtitles.ass -o my-video --audio voice.m4a --tit
 node bin/pomchat.mjs import-subs my-video/project.pomchat subtitles.srt --replace --json
 node bin/pomchat.mjs import-subs my-video/project.pomchat captions.lrc --speaker Narrator --tail 2.5 --json
 
+# 3b) 带 ASS 样式的字幕：--ass-styles 把 [V4+ Styles] 映射进 speaker.style（仅 .ass）
+node bin/pomchat.mjs from-subs styled.ass --ass-styles -o styled-video --title "Styled" --json
+node bin/pomchat.mjs style list styled-video/project.pomchat --domain style --json
+node bin/pomchat.mjs still styled-video/project.pomchat -o .tmp/styled-frame.png --frame 45 --json
+
+# 3c) 反向导出 ASS（上游格式；-o 必填；--range 只导出区间内字幕并平移到 0）
+node bin/pomchat.mjs export-ass my-video/project.pomchat -o out.ass --json
+node bin/pomchat.mjs export-ass my-video/project.pomchat -o clip.ass --range 1-2.5 --json
+
 # 4) 之后照常校验/抽帧/出片
 node bin/pomchat.mjs validate my-video/project.pomchat --json
 node bin/pomchat.mjs info my-video/project.pomchat --json
@@ -141,10 +165,57 @@ node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
   `.lrc`（`[mm:ss.xx]`/`.xxx` 多标签展开、忽略元数据、同起点多行合并、最后一条用 `--tail`）。
 - 说话人自动合并：已有 speaker 按 id/name 复用；新说话人 id 取 ASCII 标签或 `Speaker A`→`A`、否则 `S1/S2…`，
   不写 style 由组合默认样式兜底，`side` 按新增顺序 left/right 交替。
+- **`--ass-styles`**（仅 `.ass`）：解析 `[V4+ Styles]`/`[V4 Styles]` 并按上游 `AssImportModal` 规则映射：
+  `OutlineColour.hex`→`bgColor`（缺省 `#2563eb`/注释 `#111827`）、`PrimaryColour.hex`→`textColor`/`nameColor`、
+  `OutlineColour.hex`→`avatarBorderColor`/`nameStrokeColor`、`Outline`→`nameStrokeWidth`/`borderWidth`
+  （四舍五入，>0）、`BackColour.hex`/透明度→`borderColor`/`borderOpacity`、`OutlineColour` 透明度（ASS alpha
+  反转，缺省 0.9）→`opacity`、`Fontname`→`fontFamily`；样式名或说话人标签含 `注释` 判为 annotation
+  （新建 id `ANNOTATION`）。已有 speaker 的 style 浅合并（映射字段覆盖、其余保留）；新 speaker 只写映射字段；
+  多学样取最频繁（warning `SUBS_MULTIPLE_ASS_STYLES`），引用未知样式回退默认并 warning `SUBS_UNKNOWN_ASS_STYLE`，
+  无样式表报 `SUBS_NO_STYLES`（退出 1）。`Fontsize/Bold/Shadow/Alignment/Margins` 会被解析但不映射（上游行为）。
+  JSON 追加 `stylesMapped`、`assStylesParsed`、`styleMappings`（仅带该选项时）。
 - 扩展名不支持/缺参数/非法 `--speaker`/`--offset`/`--tail`/空 `--title`/空 `-o` 报 `CLI_USAGE`（退出 2）；
   字幕缺失 `SUBS_NOT_FOUND`、空字幕 `SUBS_EMPTY`、格式错 `SUBS_INVALID_FORMAT`、已有 content 未 `--replace`
   `CLI_CONTENT_EXISTS`、目标已存在未 `--force` `CLI_TARGET_EXISTS`（均退出 1）。完整规则见
   [`docs/decisions/09-subtitle-import.md`](./docs/decisions/09-subtitle-import.md)。
+
+### 气泡长图（snapshot，PNG 长图，不是视频抽帧）
+
+`still` 是视频某一帧的截图；`snapshot` 把选中的字幕气泡按时间顺序竖排成一张长图（可含背景、头像、注释、
+Markdown/内联图片），并用两遍渲染（先测高、再按 `--scale` 画布出图）。样式来自工程 `ui.bubbleSnapshot*`
+（可用 `style get/set` 持久化，也可用命令行选项临时覆盖，覆盖不写回工程）：
+
+```bash
+# 默认 project 背景（工程背景图/底色，视频背景忽略），全部可见字幕（最多 100 条），约 1280x568
+node bin/pomchat.mjs snapshot examples/demo/demo.pomchat -o .tmp/snap.png --json
+
+# 透明 PNG（RGBA，角像素 alpha=0）+ 导出缩放
+node bin/pomchat.mjs snapshot examples/demo/demo.pomchat -o .tmp/snap-transparent.png --background-mode transparent --scale 1.5 --json
+
+# 只取 0-2s、最多 20 条、跳过注释、纯色背景（命令行覆盖，不写工程）
+node bin/pomchat.mjs snapshot my-video/project.pomchat -o .tmp/snap-solid.png \
+  --range 0-2 --limit 20 --exclude-annotations \
+  --background-mode solid --background-color "#112233" --json
+
+# 持久化长图样式（10 个字段都可被 style list/get/set/set-batch/reset 读写）
+node bin/pomchat.mjs style list my-video/project.pomchat --domain snapshot --json
+node bin/pomchat.mjs style set my-video/project.pomchat ui.bubbleSnapshotBackgroundMode transparent --json
+node bin/pomchat.mjs style set my-video/project.pomchat ui.bubbleSnapshotExportScale 2 --json
+```
+
+- 背景模式：`project`（工程背景图/默认深色底 `#0f172a`，`ui.isDarkMode:false` 时浅色 `#f8fafc`）、`transparent`
+  （透明 PNG）、`solid`（`--background-color`）、`custom-image`（`--custom-background` 或
+  `ui.bubbleSnapshotCustomBackgroundImage`，`fit-width`/`tile` + `tile-align` + blur/brightness）。
+- 字幕选择：`content` 中 `visible !== false` 且 speaker 存在；`--range` 按区间重叠筛选；默认包含注释，
+  `--exclude-annotations` 只留普通气泡；`--limit` 为上限（最多 100 条）。
+- 限额：输出任一边 ≤ 16384px、总像素 ≤ 64,000,000（约 256MB RGBA），超限报 `SNAPSHOT_TOO_LARGE`；无字幕可选报
+  `SNAPSHOT_EMPTY`。错误码：`SNAPSHOT_INVALID_OUTPUT` / `SNAPSHOT_EMPTY` / `SNAPSHOT_INVALID_RANGE` /
+  `SNAPSHOT_INVALID_LIMIT` / `SNAPSHOT_TOO_MANY_SUBTITLES` / `SNAPSHOT_INVALID_STYLE` / `SNAPSHOT_TOO_LARGE` /
+  `SNAPSHOT_HEIGHT_MEASURE_FAILED` / `SNAPSHOT_RENDER_FAILED`（退出 1）；用法错误 `CLI_USAGE`（退出 2）；
+  `--json` 失败信封 `{ok:false,command:"snapshot",error:{code,message,path?,value?,selectedCount?,limit?,maxLimit?}}`。
+- 与视频渲染差异：只导出 PNG（不支持视频/HTML），GIF/视频头像在静态长图中只取单帧，视频头像定位最多约
+  1/30s 偏差；头像加载失败回退占位 SVG、内联图片失败替换透明像素；不需要音频（缺失音频不阻塞 snapshot）。
+- 详细规则与限制见 [`docs/decisions/12-bubble-snapshot.md`](./docs/decisions/12-bubble-snapshot.md)。
 
 ### 最短可跑示例
 
@@ -200,8 +271,12 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   目标为目录等；其余非法选项值走 `CLI_USAGE` 退出 2）、`CLI_MISSING_OUTPUT` 仅在直接调用核心 API 时出现
   （CLI 缺 `-o` 是 `CLI_USAGE` 退出 2）。字幕相关：`SUBS_NOT_FOUND` / `SUBS_INVALID_FORMAT` / `SUBS_EMPTY` /
   `CLI_CONTENT_EXISTS`（`import-subs` 未 `--replace`）、`PROJECT_SUBTITLE_FILE_PRESENT`（warning）、
-  `SUBS_CONTENT_BEYOND_EXPORT_RANGE` / `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_SKIPPED_*` / `SUBS_TIME_CLAMPED`
-  （warning）。样式相关：`STYLE_UNKNOWN_FIELD`（附 `error.didYouMean`）/ `STYLE_INVALID_PATH` /
+  `SUBS_NO_STYLES`（`--ass-styles` 但 ASS 无样式表，退出 1）、`SUBS_CONTENT_BEYOND_EXPORT_RANGE` /
+  `SUBS_AUDIO_DURATION_UNKNOWN` / `SUBS_MULTIPLE_ASS_STYLES` / `SUBS_UNKNOWN_ASS_STYLE` / `SUBS_SKIPPED_*` /
+  `SUBS_TIME_CLAMPED` / `EXPORT_ASS_SKIPPED_CONTENT`（warning）。snapshot 相关：`SNAPSHOT_INVALID_OUTPUT` /
+  `SNAPSHOT_EMPTY` / `SNAPSHOT_INVALID_RANGE` / `SNAPSHOT_INVALID_LIMIT` / `SNAPSHOT_TOO_MANY_SUBTITLES` /
+  `SNAPSHOT_INVALID_STYLE` / `SNAPSHOT_TOO_LARGE` / `SNAPSHOT_HEIGHT_MEASURE_FAILED` / `SNAPSHOT_RENDER_FAILED`
+  （均退出 1；`SNAPSHOT_FAILED` 为兜底）；`EXPORT_CANCELLED` 退出 130。样式相关：`STYLE_UNKNOWN_FIELD`（附 `error.didYouMean`）/ `STYLE_INVALID_PATH` /
   `STYLE_UNKNOWN_PRESET` / `STYLE_PRESET_SCOPE` / `STYLE_INVALID_TARGET` / `STYLE_PRESET_FILE_INVALID` /
   `STYLE_INVALID_PRESET_NAME`（exit 1）；warning `PROJECT_UNKNOWN_STYLE_FIELD`（已知样式命名空间未知键 +
   didYouMean）、`PROJECT_FONT_FAMILY_MISSING`、`PROJECT_STYLE_FIELD_NO_EFFECT`、
@@ -246,8 +321,9 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   `--audio` 源缺失 → `PROJECT_NOT_FOUND`。JSON 含 `project`、`projectPath`、`title`、`subtitle`、`format`、
   `audio:{path,source,copied}|null`、`created`、`imported`、`speakers`、`speakersAdded`、`durationSeconds`、
   `exportRange`、`valid`、`errors`、`warnings`、`summary`、`nextSteps`。
-- **`style ...`**：样式目录/查询/原子修改/重置/预设命令，契约见决策 10 与 `STYLE_REFERENCE.md`。目录 131 字段
-  （speaker 8、speaker.style 35、chatLayout 27、background 7、slides 48、fontPresets 6）+ 7 条 Markdown 内联语法。
+- **`style ...`**：样式目录/查询/原子修改/重置/预设命令，契约见决策 10 与 `STYLE_REFERENCE.md`。目录 141 字段
+  （speaker 8、speaker.style 35、chatLayout 27、background 7、slides 48、fontPresets 6、snapshot 10 个
+  `ui.bubbleSnapshot*`）+ 7 条 Markdown 内联语法；`--domain snapshot` 可单独查看长图样式。
   `style set/set-batch` 写前按 validate 规则校验，失败不写；原子替换并保留格式/未知字段/BOM（**读取工程/预设时剥离
   前导 UTF-8 BOM 再解析，写回保留原 BOM**；`validate`/`info`/`still`/`render` 同样可读 BOM 工程）；支持字符串裸值与
   非字符串 JSON 字面量、负数位置参数；未知字段给 `STYLE_UNKNOWN_FIELD` + `didYouMean`，父对象不存在给
@@ -260,7 +336,29 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
   `apply` 写展开后的具体样式键值（含 `bubbleShadow/textShadow/nameFontWeight/nameFontFamily` 等默认键）+ `preset`/`lockPreset`
   （`--no-lock` 关闭），`--with-layout` 才应用建议布局；
   `save/export/import` 兼容桌面 `{speakers,annotations}` 与 `ui.presets`/`ui.annotationPresets` 格式（重名加 ` (2)`）。
-  **不包含**：气泡长图 snapshot（`ui.bubbleSnapshot*`）、ASS 样式自动映射/反向导出。
+  气泡长图 snapshot 已支持（`ui.bubbleSnapshot*` 10 字段 + `pomchat snapshot`），ASS 样式映射/反向导出已支持
+  （`--ass-styles` / `export-ass`）；剩余不在 `style` 命令范围的是桌面 UI 交互与 `still --transparent`。
+- **`export-ass <project> -o <out.ass>`**：由 `speakers.*.style` + `content[]` 导出上游格式 ASS（UTF-8 BOM +
+  CRLF；`[Script Info]` / 固定 23 列 `[V4+ Styles]` / 固定 11 列 `[Events]`）。样式映射：`Fontname`←`fontFamily`
+  首字体（缺省 Arial）、`Fontsize`←`fontSize`、`PrimaryColour/SecondaryColour`←`textColor`、
+  `OutlineColour`←`bgColor`+`opacity`、`BackColour`←`borderColor`+`borderOpacity`、`Bold`←`fontWeight`、
+  `Outline`←`borderWidth`、`Shadow`←`shadowSize`、`Alignment`←普通 `side`（left1/center2/right3）或注释
+  `annotationAlign`（顶部注释 +6）、`MarginL/R`←`margin`、`MarginV`←`paddingY`。同名不同样式追加 `_2`；
+  相同样式共享；`content` 按 `start,end` 排序、空文本跳过、`visible:false` 输出 `Comment:`；时间百分秒；
+  Markdown 按上游原样保留（只把换行转 `\N`）。`--range s-e` 只导出重叠字幕，裁剪并平移到 0。`-o` 必填；
+  原子写（无 `.part` 残留）；父目录自动创建；写失败 `CLI_OUTPUT_WRITE_FAILED`（退出 1）。JSON：
+  `{ok:true, command:"export-ass", project, outputPath, title, dimensions, range, styles, styleNames, dialogues,
+  comments, events, bytes, warnings}`；`content` 坏条目跳过并 warning `EXPORT_ASS_SKIPPED_CONTENT`。
+- **`snapshot <project> -o <out.png>`**：自包含 handler（`src/cli/snapshot-commands.ts`）在通用 parseArgs 之前早退；
+  `--json` 可前置/后置，`--help --json` 输出单 JSON help 信封 `{ok:true,command:"help",help:SNAPSHOT_HELP_TEXT}`，
+  未知选项/缺 `-o`/缺项目为 `CLI_USAGE`（退出 2），`--help`/`-h` 打印 `SNAPSHOT_HELP_TEXT` 退出 0。渲染细节：
+  两遍 `renderStill`（测高 `POMCHAT_SNAPSHOT_HEIGHT` + 终稿 `scale` 画布）、`ui.bubbleSnapshot*` + 命令行覆盖、
+  背景模式/透明 RGBA、`--range`/`--limit`/`--exclude-annotations`、上限 16384px/64MP/100 条、原子写与 `.part` 清理、
+  失败错误码 `SNAPSHOT_*`、`EXPORT_CANCELLED`（核心 API 支持 signal；CLI 暂未接 SIGINT 转发）；
+  JSON 成功摘要：`{ok:true,command:"snapshot",project,success,outputPath,width,height,snapshotWidth,snapshotHeight,
+  exportScale,contentWidth,canvasWidth,subtitleCount,subtitles:[{index,start,end,speaker,isAnnotation}],range,limit,
+  style,backgroundImageSrc,elapsedMs,workerElapsedMs,browserGl,message,warnings}`。非 JSON 进度写 stderr，摘要写
+  stdout。不要求音频（`loadProject(..., { requireAudio:false })`）；缺失音频不阻塞长图。
 - **`validate <project>`**：纯静态（不启动浏览器、不 bundle、不渲染、不联网、不下载头像）。校验必填字段/
   类型/枚举/数值范围/时间倒挂（`end <= start`，含 `exportRange`、content、slides）/未知 speaker（隐式
   `ANNOTATION` 除外）/颜色/本地资源存在性；一次收集全部问题。还检查样式命名空间未知键 warning（带
@@ -325,19 +423,25 @@ node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hard
 验证脚本（耗时为本机 Windows x64 / Node 24.22.1 参考值，随 CPU 与缓存变化；多数脚本含真实渲染）：
 
 ```bash
-npm test              # CLI 契约测试（scripts/test-cli.mjs 35 项 + scripts/test-style.mjs 21 项；含真渲染；先 npm run build）
+npm test              # CLI/样式/ASS/snapshot 契约测试（test-cli 35 + test-style 22 + test-ass 10 + test-snapshot 5 = 72；先 npm run build）
+npm run test:ass      # ASS 样式映射与 export-ass 单测（scripts/test-ass.mjs，10 项）
+npm run test:snapshot # 气泡长图 snapshot 单测（scripts/test-snapshot.mjs，真实小 PNG 渲染，约 38s）
 npm run test:style    # 仅样式控制测试（目录↔schema↔validate、style 命令、预设、修复点）
 npm run smoke         # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
-npm run smoke:style   # 样式帧差证据：5 域 style set + still md5、注释默认、renderStartsAtZero、短 render（约 45s）
+npm run smoke:style   # 样式帧差证据：域 style set + still md5、注释默认、renderStartsAtZero、短 render（约 45s）
+npm run smoke:snapshot # 气泡长图端到端：project/transparent/solid+custom-image PNG 与错误路径（约 18s，产物 .tmp/snapshot-smoke/）
 npm run smoke:parity  # 上游能力回归（5 个样例 + mov-alpha/webm-alpha + 单/双段一致性，约 50s）
 npm run smoke:cancel  # 核心取消 API（预取消/渲染中/静帧/并行/取消后再渲染）
 npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约 46s，清空重建 .tmp/qa/acceptance）
-npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 build）
+node scripts/qa-style-acceptance.mjs  # 独立样式验收脚本（需 141 字段/新文档预期；旧脚本硬编码 131 时按 QA 更新）
+npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 build；输出 141 字段含 snapshot）
 ```
 
-> 现有实测记录（2026-12-24）：`npm test` 35+21 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
-> `npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过；`npm run smoke:style` 约 45s，11 张
-> still 帧 + 1 个短 MP4（5 个域帧 md5 均变化、注释默认一致、renderStartsAtZero 帧不同）。`render` 耗时引用
+> 现有实测记录（2026-12-25，snapshot 集成后）：`npm test` **72/72 通过**（35 CLI + 22 style + 10 ASS + 5 snapshot，
+> 约 44s）；`npm run smoke` 约 18s、`npm run smoke:style` 约 49s、`npm run smoke:snapshot` 约 25s 全部退出 0；
+> `npm run qa` 41 PASS / 0 FAIL / 0 KNOWN（约 61s）。`node scripts/qa-style-acceptance.mjs` 当前 **43 PASS / 4 FAIL /
+> 0 KNOWN**：4 个 FAIL 均为旧 QA 脚本硬编码 131 字段/旧文案断言（实际目录与文档已为 141 含 snapshot；QA 脚本待更新，
+> 集成时未修改脚本）。`npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过（既有记录）；`render` 耗时引用
 > 实测：demo 8s 约 6s，2.4s/320x180 CPU 片段约 4s。
 
 ## 环境变量与缓存
@@ -358,11 +462,18 @@ npm run docs:style    # 从目录重新生成 docs/STYLE_REFERENCE.md（先 buil
 
 - **平台**：仅 Windows x64 + Node 24.22.1 实机验证。macOS compositor 修补与 Linux 路径按上游代码移植但未
   实机验证；Linux 下 Remotion 4.0.550 已无条件传入 `--no-sandbox`（代码核查，未实机跑）。
-- **`still --transparent` 未实现**：静帧始终不透明；透明输出请用 `render -o out.mov` / `-o out.webm`。
+- **`still --transparent` 未实现**：视频静帧（`still`）始终不透明；透明 PNG 请用
+  `snapshot --background-mode transparent`，透明视频请用 `render -o out.mov` / `-o out.webm`。
+- **snapshot 限制**：仅 PNG 长图（≤100 条字幕；输出任一边 ≤16384px、总像素 ≤64,000,000；超限
+  `SNAPSHOT_TOO_LARGE`）；GIF/视频头像在静态长图中只取单帧，视频头像最多约 1/30s 偏差；头像失败回退占位 SVG、
+  内联图片失败替换透明像素；只按 `--range`/`visible` 自动选字幕，无桌面交互选择/排序；桌面保存 `.pomchat`
+  会剥离 `ui`（含 `ui.bubbleSnapshot*`）。
 - **导出日志文件未移植**：`exportLogEnabled` 不写 `~/.config` 日志，诊断只在返回值/JSON 中。
 - **桌面端功能不在范围**：编辑/预览 UI、资源导入/迁移、biliup 投稿等。`assPath` 仍不直接解析（`content` 才是
-  渲染数据源），但 ASS/SRT/LRC 可用 `import-subs` / `from-subs` 转成 `content[]`；只保留文本、时间与说话人，
-  ASS 样式/定位/特效/绘图不保留，SRT 标签剥离，LRC 按行时间生成区间（不支持逐字高亮）；仅 UTF-8。
+  渲染数据源），但 ASS/SRT/LRC 可用 `import-subs` / `from-subs` 转成 `content[]`；`--ass-styles` 可按上游
+  `AssImportModal` 映射 ASS 颜色/透明度/描边/字体到 `speaker.style`，`export-ass` 可从工程导回 ASS。只保留
+  文本、时间、说话人与上述映射字段；ASS 字号/粗体/阴影/对齐/边距导入不映射、定位/特效/绘图不保留，SRT 标签
+  剥离，LRC 按行时间生成区间（不支持逐字高亮）；仅 UTF-8。Markdown 导出按上游原样保留，不转 ASS 覆盖标签。
 - **并行分段**：仅工程显式 `exportParallelSegments:true` 且非 alpha 时启用，默认关闭；现有 16s 对比
   双 worker 略慢于单 worker，性能收益强依赖负载；分段 B 与单段存在有损编码级差异（SSIM ≥ 0.9977）。
 - **校验边界**：`validate` 不检查 content/slide 时间是否在 `exportRange` 内，不探测远程 URL，不保证渲染
@@ -376,13 +487,17 @@ bin/pomchat.mjs         CLI 启动器（检查 dist/cli.js 后 import）
 src/cli/                参数解析、命令分发、进度/摘要/JSON 输出、SIGINT/SIGTERM → AbortSignal 接线
                         + errors.ts（共享 CliUsageError）、style-commands.ts（style 子命令路由/选项校验/可读输出）
                         + subtitles.ts（ASS/SRT/LRC 零依赖解析器）、subtitle-commands.ts（import-subs/from-subs）
+                        + ass-styles.ts（ASS 样式解析/映射，--ass-styles）、ass-export.ts（export-ass 上游移植）
+                        + snapshot-commands.ts（runSnapshotCli 自包含参数解析/JSON/退出码）
 src/core/               Node 侧导出管线：
                         project / export / parallel / worker / media-prep / media-server /
                         static-frames / audio-viz / remote-assets / binaries / paths / doctor
                         + 静态命令：validate / info / init
                         + style.ts（样式 list/get/set/set-batch/reset、预设 list/show/apply/save/export/import、原子写）
+                        + snapshot.ts（renderSnapshot 两遍渲染/选择/样式解析/尺寸上限/原子写/取消）
+src/snapshot/           气泡长图 Remotion 组合（Root.tsx / BubbleSnapshotComposition.tsx / types.ts）
 src/schema/             工程 JSON Schema 与共享枚举/范围/默认值（constants / project-schema）
-                        + style-catalog.ts（样式唯一元数据源：131 字段 + 7 Markdown + 注释默认）
+                        + style-catalog.ts（样式唯一元数据源：141 字段 + 7 Markdown + 注释默认，含 snapshot 域 10 字段）
                         + style-presets.ts（6 套内置样式预设）
 src/remotion/           上游 Remotion 组合（原样移植）
 src/components/chat/    上游气泡组件 SharedChatBubbles.tsx
@@ -390,8 +505,9 @@ src/fontPresets.ts      上游字体预设工具
 src/utils/              头像占位符
 examples/demo/          合成样例工程与素材
 examples/parity/        上游能力回归样例（字体/背景视频/GIF/多轨/Markdown 图片）
-fixtures/               测试用工程与资源（valid / invalid / render / assets / subs 字幕样例）
-scripts/                build / smoke / make-example / test-cli / test-style / qa-acceptance / smoke-parity / smoke-cancel /
-                        smoke-style / generate-style-reference（docs:style）
-docs/                   DEVELOPMENT.md、AGENT_GUIDE.md、STYLE_REFERENCE.md 与 decisions/NN-*.md（含 10-style-control.md）
+fixtures/               测试用工程与资源（valid / invalid / render / assets / subs / ass / snapshot）
+scripts/                build / smoke / make-example / test-cli / test-style / test-ass / test-snapshot /
+                        qa-acceptance / qa-style-acceptance / smoke-parity / smoke-cancel / smoke-style / smoke-snapshot /
+                        generate-style-reference（docs:style）
+docs/                   DEVELOPMENT.md、AGENT_GUIDE.md、STYLE_REFERENCE.md 与 decisions/NN-*.md（含 10/11/12）
 ```

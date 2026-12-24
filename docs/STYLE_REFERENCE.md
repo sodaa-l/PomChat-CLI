@@ -1,7 +1,7 @@
 # PomChat CLI 样式参考（`docs/STYLE_REFERENCE.md`）
 
 > 本文件由 `npm run docs:style`（`scripts/generate-style-reference.mjs`）从 `src/schema/style-catalog.ts` 生成的 `pomchat style list --json` 与内置预设生成，请勿手工修改；字段/默认值/范围变更后重新生成。
-> 目录版本：`1.0.0`；样式字段 131 项 + Markdown 语法 7 条。
+> 目录版本：`1.0.0`；样式字段 141 项 + Markdown 语法 7 条。
 
 ## 快速工作流
 
@@ -30,9 +30,15 @@ node bin/pomchat.mjs style preset apply my-video/project.pomchat top-annotation 
 # 5) 校验 + 抽帧确认
 node bin/pomchat.mjs validate my-video/project.pomchat --json
 node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30 --json
+
+# 6) 气泡长图（ui.bubbleSnapshot* 样式；可用 style set/get 读写或在 snapshot 命令行覆盖）
+node bin/pomchat.mjs style list my-video/project.pomchat --domain snapshot --json
+node bin/pomchat.mjs style set my-video/project.pomchat ui.bubbleSnapshotBackgroundMode transparent --json
+node bin/pomchat.mjs snapshot my-video/project.pomchat -o .tmp/snapshot.png --json
 ```
 
-- ui.themeColor / ui.secondaryThemeColor / ui.isDarkMode / ui.uiFontScale / ui.bubbleSnapshot* 仅影响桌面 UI 或桌面“气泡长图”导出，不参与视频渲染，也不会随 .pomchat 保存（validate 会对这些已知 UI-only 字段给 warning）。
+- ui.themeColor / ui.secondaryThemeColor / ui.isDarkMode / ui.uiFontScale 等仅影响桌面 UI，不参与 CLI 渲染；ui.bubbleSnapshot* 为气泡长图（pomchat snapshot）样式字段，不参与视频 render/still，但会被 validate 校验并可用 style get/set/reset 读写（桌面保存 .pomchat 通常会剥离 ui 节点）。
+- 气泡长图（pomchat snapshot）使用专门的 Remotion 组合：选中的字幕按时间顺序竖排渲染气泡/头像/名字/时间戳/注释，背景模式、圆角/留白/宽度百分比/导出倍率由 ui.bubbleSnapshot* 控制；详见 docs/decisions/12-bubble-snapshot.md。
 - CLI 背景默认与桌面版不同：省略 background 字段时 CLI 默认纯色底 #1f2937 / image="" / blur=0 / fit="cover"；桌面 DEFAULT_PROJECT_CONFIG 默认 Unsplash 背景图 / blur=8 / fit="contain"。
 - 显式定义的 type="annotation" 说话人会合并注释默认样式（bgColor #111827 / fontSize 24 / paddingX 24 / maxWidth 720 / annotationPosition bottom 等），不再是普通气泡默认。
 - 气泡文本支持 7 条内联 Markdown 语法与 ASS 内联覆盖标签，详见 `pomchat style list --domain markdown --json`。
@@ -48,7 +54,7 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 - 无效果/限作用域字段仍可写入，但 `validate` / `style set` 会给出 `PROJECT_STYLE_FIELD_NO_EFFECT`、`PROJECT_STYLE_FIELD_LIMITED_SCOPE` 等 warning；设置前请核对 `affectsRender` 与 `scopeNotes`。`PROJECT_AUDIO_VIZ_SMOOTHING_SUSPECTED_MS` 仅在 `validate` 对工程中已有的正整数（疑似毫秒）值发出（同时报范围 error）；`style set ... 40` 直接返回 `PROJECT_INVALID_VALUE` 且不写文件。`speakers.<id>.style.margin` 的普通说话人 no-op 提示仅在 `style set` 输出；`slides[].fit/position` 的 `validate` 告警仅针对非 overlay 的 image/缺省图层（`style set` 对所有图层提示），以避免上游示例/QA 样例噪声。`style list/get/set` 只展开工程中实际存在的 speakers：隐式 `ANNOTATION` 需先 `style preset apply ... --annotation` 或写入 speaker 后才能按路径查看/修改。
 - 字体预设引用：`@font-face` family 名必须与样式引用一致，写作 `"<family>", sans-serif`（`withCjkFontFallback` 会自动追加中文回退）；`family` 缺失时会自动派生 `PomChat_Font_<id>` 并由 validate 给 `PROJECT_FONT_FAMILY_MISSING` warning（本地字体文件也缺失时只报 `PROJECT_MISSING_ASSET`）。
 - 桌面 `.pomchat` 保存时会剥离 `ui`（含 `ui.presets`/`ui.annotationPresets`/`ui.fontPresets`）；CLI 渲染只读取 `speakers.*.style` 等已展开的值。`ui.presets` / `ui.annotationPresets` 仅用于预设导入/保存/应用，`ui.themeColor` 等 UI-only 字段不影响视频渲染（validate 给 `PROJECT_UI_ONLY_FIELD` warning）。
-- **明确排除范围**：气泡长图（桌面 `ui.bubbleSnapshot*` 长图导出）与 ASS 样式导入映射/反向导出不在本 CLI 样式命令范围内（`assPath`/`subtitleFormat` 仍只是元数据）；后续另行设计。
+- **能力范围与剩余限制**：气泡长图已支持：`pomchat snapshot <project> -o <out.png>` 使用 `ui.bubbleSnapshot*`（下方 snapshot 域 10 个字段，只影响长图、不影响 `render`/`still`；可用 `style list/get/set/set-batch/reset` 读写或在 `snapshot` 命令行覆盖）。ASS 样式映射/导出已支持：`pomchat import-subs` / `from-subs --ass-styles` 与 `pomchat export-ass`（`assPath`/`subtitleFormat` 仍只是元数据，不改变本样式目录字段）。仍不在样式命令范围：桌面编辑/预览 UI 交互、`still --transparent`（透明静帧请用 `snapshot --background-mode transparent` 或 `render -o *.mov|*.webm`）。
 
 ## 注释默认值（`annotationDefaults`）
 
@@ -296,6 +302,21 @@ node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30
 | `fontPresets.<id>.filePath` | `string` | （必填（schema required）；无默认） | 是 | — | 字体文件路径或 URL（ttf/otf/woff/woff2）；必填且非空白；相对路径相对 .pomchat 目录；本地缺失只记 warning。 |
 | `fontPresets.<id>.weight` | `string` | `"normal"` | 是 | — | @font-face font-weight（如 normal/400/700；默认 normal）。 |
 | `fontPresets.<id>.style` | enum: `normal` / `italic` | `"normal"` | 是 | — | @font-face font-style（normal/italic，默认 normal）。 |
+
+## 气泡长图 (ui.bubbleSnapshot*)
+
+| 路径模板 | 类型/范围 | 默认值 | 影响渲染 | 作用域/备注 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `ui.bubbleSnapshotBackgroundMode` | enum: `project` / `transparent` / `solid` / `custom-image` | `"project"` | 是 | 仅影响 pomchat snapshot 气泡长图；不影响视频 render/still。桌面端为 ui 本地偏好，CLI 中通过 style set ui.bubbleSnapshot* 读写。 | 气泡长图背景模式：project=使用工程背景图/底色（视频背景会被忽略）；transparent=透明 PNG；solid=纯色；custom-image=使用自定义背景图（配合 ui.bubbleSnapshotCustomBackgroundImage）。 |
+| `ui.bubbleSnapshotBackgroundColor` | CSS 颜色（hex / rgb()/rgba()/hsl()/hsla() / 35 个小写命名色） | `"#0F172A"` | 是 | 仅 snapshot solid 模式生效 | 气泡长图 solid 背景模式的纯色背景色（CSS 颜色）；transparent 模式忽略，project/custom-image 仅作图片加载前的底色。 |
+| `ui.bubbleSnapshotCustomBackgroundImage` | `string` | `""` | 是 | 仅 snapshot custom-image 模式生效；视频文件不会作为静态背景图播放 | 气泡长图 custom-image 模式的自定义背景图片路径或 URL（相对路径相对 .pomchat 目录解析；本地缺失时 validate 给 warning，渲染回退底色）。 |
+| `ui.bubbleSnapshotBackgroundImageSizing` | enum: `fit-width` / `tile` | `"fit-width"` | 是 | 仅 snapshot 使用图片背景（project/custom-image 且存在图片）时生效 | 有背景图片时的平铺方式：fit-width=宽度铺满、纵向重复（repeat-y）；tile=按图片原始尺寸平铺（repeat）。 |
+| `ui.bubbleSnapshotTileAlign` | enum: `left` / `center` / `right` | `"center"` | 是 | 仅 snapshot + tile 模式生效 | 气泡长图 tile 平铺时背景图的水平对齐（left/center/right）；fit-width 模式始终居中。 |
+| `ui.bubbleSnapshotBackgroundBlur` | `number`；≥ 0；≤ 50 | `8` | 是 | 仅 snapshot 使用图片背景时生效；transparent/solid 模式忽略 | 气泡长图背景图片的模糊半径（px，0–50，默认 8）；模糊时背景图向外扩 12px 并缩放 1.03 避免边缘透白。 |
+| `ui.bubbleSnapshotBackgroundBrightness` | `number`；≥ 0.1；≤ 2 | `1` | 是 | 仅 snapshot 使用图片背景时生效 | 气泡长图背景图片的亮度倍率（0.1–2.0，默认 1，桌面滑块 step 0.05）。 |
+| `ui.bubbleSnapshotSidePadding` | `number`；≥ 0；≤ 160 | `40` | 是 | 仅 snapshot 生效 | 气泡长图左右两侧留白（px，0–160，默认 40；桌面滑块 step 4）。长图宽度 = max(240, 画布宽 - chatLayout.paddingLeft - paddingRight) + 2 × sidePadding；上下内边距固定 28px。 |
+| `ui.bubbleSnapshotBubbleWidthPercent` | `number`；≥ 30；≤ 95 | `70` | 是 | 仅 snapshot 生效 | 气泡长图中气泡最大宽度百分比（30–95，默认 70）；仅覆盖 chatLayout.bubbleMaxWidthPercent，不修改工程文件。 |
+| `ui.bubbleSnapshotExportScale` | `number`；≥ 0.5；≤ 3 | `1` | 是 | 仅 snapshot 生效；过大尺寸会被 SNAPSHOT_TOO_LARGE 安全上限拦截 | 气泡长图导出缩放倍率（0.5–3，默认 1，桌面滑块 step 0.25）；输出宽高 = round(基础尺寸 × exportScale)。 |
 
 ## 常见配方
 

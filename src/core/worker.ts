@@ -27,12 +27,23 @@ import {
   PACKAGE_ROOT,
   pruneCacheSubdirs,
   REMOTION_ENTRY_POINT,
+  SNAPSHOT_ENTRY_POINT,
 } from './paths.js';
+import {
+  SNAPSHOT_COMPOSITION_ID,
+  SNAPSHOT_HEIGHT_MARKER,
+  SNAPSHOT_MAX_OUTPUT_PIXELS,
+  SNAPSHOT_MAX_OUTPUT_SIDE,
+  SNAPSHOT_MEASURE_CANVAS_HEIGHT,
+  SNAPSHOT_VIDEO_EXT_RE,
+  type SnapshotCompositionProps,
+} from '../snapshot/types';
+import { toMediaUrl } from './media-server.js';
 import { planFrames, renderSparse } from './static-frames.js';
 
-let cachedBundle: Promise<string> | null = null;
 let activeCancel: (() => void) | null = null;
 let cancelRequested = false;
+const bundleCache = new Map<string, Promise<string>>();
 
 const getBrowserExecutable = (): string | null => {
   const fromEnv = process.env.POMCHAT_BROWSER_EXECUTABLE?.trim();
@@ -96,57 +107,60 @@ const computeRemotionBundleFingerprint = (entryPoint: string): string => {
   hashFile(path.join(appBaseDir, 'src', 'utils', 'avatarFallback.ts'));
   hashTree(path.join(appBaseDir, 'src', 'remotion'));
   hashTree(path.join(appBaseDir, 'src', 'components', 'chat'));
+  hashTree(path.join(appBaseDir, 'src', 'snapshot'));
 
   return hash.digest('hex').slice(0, 16);
 };
 
-const getBundle = async (): Promise<string> => {
-  if (!cachedBundle) {
-    const entryPoint = REMOTION_ENTRY_POINT;
-    if (!fs.existsSync(entryPoint)) {
-      throw new Error(`Remotion entry not found: ${entryPoint} (is POMCHAT_ROOT / package src/remotion present?)`);
-    }
-
-    const cacheRoot = getRemotionBundleCacheDir();
-    const fingerprint = computeRemotionBundleFingerprint(entryPoint);
-    const dirName = `bundle-${fingerprint}`;
-    const targetDir = path.join(cacheRoot, dirName);
-    const readyMarker = path.join(targetDir, '.bundle-ready');
-    const indexHtml = path.join(targetDir, 'index.html');
-
-    if (fs.existsSync(readyMarker) && fs.existsSync(indexHtml)) {
-      cachedBundle = Promise.resolve(targetDir);
-      return cachedBundle;
-    }
-
-    const stagingDir = path.join(cacheRoot, `${dirName}.tmp-${process.pid}-${Date.now()}`);
-    cachedBundle = (async () => {
-      try {
-        const builtDir = await bundle({
-          entryPoint,
-          outDir: stagingDir,
-          onProgress: () => undefined,
-        });
-        fs.writeFileSync(path.join(builtDir, '.bundle-ready'), 'ok');
-        try {
-          fs.renameSync(builtDir, targetDir);
-        } catch (renameError) {
-          fs.rmSync(builtDir, { recursive: true, force: true });
-          if (!fs.existsSync(readyMarker) || !fs.existsSync(indexHtml)) {
-            throw renameError;
-          }
-        }
-        pruneCacheSubdirs(cacheRoot, dirName, 2);
-        return targetDir;
-      } catch (error) {
-        fs.rmSync(stagingDir, { recursive: true, force: true });
-        cachedBundle = null;
-        throw error;
-      }
-    })();
+const getBundle = async (entryPoint: string = REMOTION_ENTRY_POINT): Promise<string> => {
+  const cached = bundleCache.get(entryPoint);
+  if (cached) {
+    return cached;
+  }
+  if (!fs.existsSync(entryPoint)) {
+    throw new Error(`Remotion entry not found: ${entryPoint} (is POMCHAT_ROOT / package src present?)`);
   }
 
-  return cachedBundle;
+  const cacheRoot = getRemotionBundleCacheDir();
+  const fingerprint = computeRemotionBundleFingerprint(entryPoint);
+  const dirName = `bundle-${fingerprint}`;
+  const targetDir = path.join(cacheRoot, dirName);
+  const readyMarker = path.join(targetDir, '.bundle-ready');
+  const indexHtml = path.join(targetDir, 'index.html');
+
+  if (fs.existsSync(readyMarker) && fs.existsSync(indexHtml)) {
+    const ready = Promise.resolve(targetDir);
+    bundleCache.set(entryPoint, ready);
+    return ready;
+  }
+
+  const stagingDir = path.join(cacheRoot, `${dirName}.tmp-${process.pid}-${Date.now()}`);
+  const pending = (async () => {
+    try {
+      const builtDir = await bundle({
+        entryPoint,
+        outDir: stagingDir,
+        onProgress: () => undefined,
+      });
+      fs.writeFileSync(path.join(builtDir, '.bundle-ready'), 'ok');
+      try {
+        fs.renameSync(builtDir, targetDir);
+      } catch (renameError) {
+        fs.rmSync(builtDir, { recursive: true, force: true });
+        if (!fs.existsSync(readyMarker) || !fs.existsSync(indexHtml)) {
+          throw renameError;
+        }
+      }
+      pruneCacheSubdirs(cacheRoot, dirName, 2);
+      return targetDir;
+    } catch (error) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      bundleCache.delete(entryPoint);
+      throw error;
+    }
+  })();
+  bundleCache.set(entryPoint, pending);
+  return pending;
 };
 
 const ENCODING_PROGRESS_START = 0.1;
@@ -822,6 +836,248 @@ const runStill = async (config: any) => {
   }
 };
 
+const snapshotError = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+const remapSnapshotMarkdownImages = (text: string, mediaServer: any): string => {
+  if (typeof text !== 'string' || !text) return text;
+  return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt, src) => {
+    const mediaUrl = toMediaUrl(String(src || '').trim(), mediaServer);
+    return `![${alt}](${mediaUrl})`;
+  });
+};
+
+/** Map absolute local paths in the snapshot payload to the worker's local media server. */
+const prepareSnapshotInputProps = (config: any, mediaServer: any, binariesDirectory: any): SnapshotCompositionProps => {
+  const speakers = Object.fromEntries(
+    Object.entries(config.speakers || {}).map(([key, speaker]: [string, any]) => [
+      key,
+      {
+        ...speaker,
+        avatar: speaker?.avatar ? toMediaUrl(speaker.avatar, mediaServer) : speaker?.avatar,
+      },
+    ]),
+  );
+  const fontPresets = Object.fromEntries(
+    Object.entries(config.fontPresets || {}).map(([key, preset]: [string, any]) => [
+      key,
+      { ...preset, filePath: preset?.filePath ? toMediaUrl(preset.filePath, mediaServer) : preset?.filePath },
+    ]),
+  );
+  const rawBackground = String(config.backgroundImageSrc || '');
+  const backgroundImageSrc = rawBackground && !SNAPSHOT_VIDEO_EXT_RE.test(rawBackground)
+    ? toMediaUrl(rawBackground, mediaServer)
+    : '';
+  const subtitles = (Array.isArray(config.subtitles) ? config.subtitles : []).map((item: any) => ({
+    key: String(item.key),
+    start: Number(item.start) || 0,
+    end: Number(item.end) || 0,
+    speakerId: String(item.speakerId),
+    text: remapSnapshotMarkdownImages(String(item.text || ''), mediaServer),
+  }));
+  return {
+    mode: config.mode,
+    canvasWidth: config.canvasWidth,
+    canvasHeight: config.canvasHeight,
+    snapshotWidth: config.snapshotWidth,
+    snapshotHeight: config.snapshotHeight,
+    exportScale: config.exportScale,
+    contentWidth: config.contentWidth,
+    subtitles,
+    speakers: speakers as any,
+    chatLayout: config.chatLayout || {},
+    fontPresets,
+    backgroundImageSrc,
+    backgroundMode: config.backgroundMode,
+    backgroundColor: config.backgroundColor,
+    backgroundImageSizing: config.backgroundImageSizing,
+    tileAlign: config.tileAlign,
+    backgroundBlur: config.backgroundBlur,
+    backgroundBrightness: config.backgroundBrightness,
+    sidePadding: config.sidePadding,
+    bubbleWidthPercent: config.bubbleWidthPercent,
+    fallbackBackgroundColor: config.fallbackBackgroundColor,
+  };
+};
+
+/**
+ * Bubble snapshot (long image) job: measure natural height with a tiny renderStill pass,
+ * then render the final PNG at exportWidth x exportHeight (CSS transform scale).
+ */
+const runSnapshot = async (config: any) => {
+  const startedAt = Date.now();
+  const { cancelSignal, cancel } = makeCancelSignal();
+  activeCancel = cancel;
+  if (cancelRequested) cancel();
+  const mediaServer = await createLocalMediaServer();
+  const binariesDirectory = patchMacCompositorBinaries();
+  const browserExecutable = getBrowserExecutable();
+  let lastProgressSentAt = 0;
+  let browser: any = null;
+  let lastError: any = null;
+
+  const checkCancelled = () => {
+    if (cancelRequested) throw new Error('Export cancelled');
+  };
+  const sendProgress = (progress: number, stage: string, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastProgressSentAt < 160) return;
+    lastProgressSentAt = now;
+    const elapsedMs = Date.now() - startedAt;
+    sendMessage({
+      type: 'progress',
+      payload: { progress, elapsedMs, estimatedRemainingMs: estimateRemainingMs(elapsedMs, progress), stage },
+    });
+  };
+
+  try {
+    const prepared = prepareSnapshotInputProps(config, mediaServer, binariesDirectory);
+    const measureWidth = Math.max(1, Math.round(prepared.snapshotWidth));
+    sendProgress(0.05, 'Bundling snapshot composition', true);
+    const serveUrl = await getBundle(SNAPSHOT_ENTRY_POINT);
+    checkCancelled();
+
+    sendProgress(0.22, 'Preparing browser', true);
+    await ensureBrowser({ browserExecutable, logLevel: 'error' });
+    checkCancelled();
+
+    for (const gl of strategyGlOrder()) {
+      try {
+        sendProgress(0.42, 'Measuring snapshot layout', true);
+        browser = await openBrowser('chrome', {
+          browserExecutable,
+          chromeMode: 'headless-shell',
+          chromiumOptions: { disableWebSecurity: true, gl },
+          logLevel: 'error',
+        });
+        checkCancelled();
+        const baseFrameOptions = {
+          serveUrl,
+          inputProps: undefined as any,
+          puppeteerInstance: browser,
+          logLevel: 'error',
+          browserExecutable,
+          chromiumOptions: { disableWebSecurity: true, gl },
+          binariesDirectory,
+          cancelSignal,
+        } as any;
+
+        // Pass 1: tiny canvas, report natural content height via console.log marker.
+        const measureProps: SnapshotCompositionProps = {
+          ...prepared,
+          mode: 'measure',
+          canvasWidth: measureWidth,
+          canvasHeight: SNAPSHOT_MEASURE_CANVAS_HEIGHT,
+          snapshotHeight: 0,
+          exportScale: 1,
+        };
+        const measureComposition = await selectComposition({
+          ...baseFrameOptions,
+          id: SNAPSHOT_COMPOSITION_ID,
+          inputProps: measureProps,
+        } as any);
+        let measuredHeight: number | null = null;
+        await renderStill({
+          ...baseFrameOptions,
+          inputProps: measureProps,
+          composition: measureComposition,
+          frame: 0,
+          output: config.measureOutputPath,
+          imageFormat: 'png',
+          overwrite: true,
+          onBrowserLog: (log: any) => {
+            const match = String(log?.text ?? '').match(/POMCHAT_SNAPSHOT_HEIGHT:(\d+)/);
+            if (match) measuredHeight = Number(match[1]);
+          },
+        } as any);
+        checkCancelled();
+        if (!measuredHeight || !Number.isFinite(measuredHeight) || measuredHeight < 1) {
+          throw snapshotError('SNAPSHOT_HEIGHT_MEASURE_FAILED', 'Bubble snapshot layout measurement did not report a height.');
+        }
+
+        const exportScale = Number(config.exportScale);
+        const finalWidth = Math.max(1, Math.round(prepared.snapshotWidth * exportScale));
+        const finalHeight = Math.max(1, Math.round(measuredHeight * exportScale));
+        if (finalWidth > SNAPSHOT_MAX_OUTPUT_SIDE || finalHeight > SNAPSHOT_MAX_OUTPUT_SIDE) {
+          throw snapshotError(
+            'SNAPSHOT_TOO_LARGE',
+            `Bubble snapshot output ${finalWidth}x${finalHeight} exceeds the maximum side length of ${SNAPSHOT_MAX_OUTPUT_SIDE}px. Reduce --scale, --side-padding or the selected subtitle range.`,
+          );
+        }
+        if (finalWidth * finalHeight > SNAPSHOT_MAX_OUTPUT_PIXELS) {
+          throw snapshotError(
+            'SNAPSHOT_TOO_LARGE',
+            `Bubble snapshot output ${finalWidth}x${finalHeight} (${Math.round(finalWidth * finalHeight / 1_000_000)} MP) exceeds the ${Math.round(SNAPSHOT_MAX_OUTPUT_PIXELS / 1_000_000)} MP safety limit. Reduce --scale, --side-padding or the selected subtitle range.`,
+          );
+        }
+
+        sendProgress(0.72, 'Rendering snapshot PNG', true);
+        const finalProps: SnapshotCompositionProps = {
+          ...prepared,
+          mode: 'render',
+          canvasWidth: finalWidth,
+          canvasHeight: finalHeight,
+          snapshotHeight: measuredHeight,
+          exportScale,
+        };
+        const finalComposition = await selectComposition({
+          ...baseFrameOptions,
+          id: SNAPSHOT_COMPOSITION_ID,
+          inputProps: finalProps,
+        } as any);
+        await renderStill({
+          ...baseFrameOptions,
+          inputProps: finalProps,
+          composition: finalComposition,
+          frame: 0,
+          output: config.outputPath,
+          imageFormat: 'png',
+          overwrite: true,
+        } as any);
+        checkCancelled();
+
+        const elapsedMs = Date.now() - startedAt;
+        sendProgress(1, 'Done', true);
+        sendMessage({
+          type: 'result',
+          payload: {
+            success: true,
+            outputPath: config.outputPath,
+            width: finalWidth,
+            height: finalHeight,
+            snapshotWidth: prepared.snapshotWidth,
+            snapshotHeight: measuredHeight,
+            exportScale,
+            contentWidth: prepared.contentWidth,
+            browserGl: gl,
+            elapsedMs,
+            message: `Rendered bubble snapshot ${finalWidth}x${finalHeight} (layout ${Math.round(prepared.snapshotWidth)}x${measuredHeight} @ ${exportScale}x) in ${(elapsedMs / 1000).toFixed(2)}s`,
+          },
+        });
+        return;
+      } catch (error: any) {
+        if (cancelRequested) throw error;
+        if (error?.code === 'SNAPSHOT_TOO_LARGE' || error?.code === 'SNAPSHOT_HEIGHT_MEASURE_FAILED') throw error;
+        lastError = error;
+        console.warn(`Snapshot render with GL ${gl} failed:`, error && error.message ? error.message : error);
+      } finally {
+        if (browser) {
+          await browser.close({ silent: true }).catch(() => undefined);
+          browser = null;
+        }
+      }
+    }
+    throw lastError || snapshotError('SNAPSHOT_RENDER_FAILED', 'Bubble snapshot render failed.');
+  } finally {
+    if (activeCancel === cancel) activeCancel = null;
+    try {
+      if (config.measureOutputPath) fs.rmSync(config.measureOutputPath, { force: true });
+    } catch {
+      // Best-effort cleanup of the measurement PNG.
+    }
+    await mediaServer.close();
+  }
+};
+
 const sendError = (error: any) => {
   const errorMessage = error && error.message ? error.message : 'Unknown export error';
   const stack = error && error.stack ? error.stack : '';
@@ -831,6 +1087,7 @@ const sendError = (error: any) => {
     payload: {
       message: cancelRequested ? 'Export cancelled' : errorMessage,
       cancelled: cancelRequested,
+      ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
     },
   });
 };
@@ -858,6 +1115,12 @@ process.on('message', (message: any) => {
   if (message.type === 'still' && message.payload) {
     cancelRequested = false;
     runStill(message.payload).catch(sendError);
+    return;
+  }
+
+  if (message.type === 'snapshot' && message.payload) {
+    cancelRequested = false;
+    runSnapshot(message.payload).catch(sendError);
     return;
   }
 

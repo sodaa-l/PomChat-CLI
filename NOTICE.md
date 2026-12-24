@@ -18,9 +18,22 @@ licensed under the MIT License. The upstream MIT license text is kept verbatim i
     in `electron/main.ts`, with Electron APIs removed and replaced by plain Node equivalents
     (including the parallel-segment helpers from `electron/main.ts` in `src/core/parallel.ts` and
     `src/core/export.ts`).
+  - ASS export `src/cli/ass-export.ts` is ported from upstream `src/assExport.ts` (`buildAssContent`
+    and its colour/time/style helpers), with React/desktop code removed and Node file writing added.
+  - ASS style colour parsing and speaker-style mapping in `src/cli/ass-styles.ts` are ported from
+    upstream `src/components/AssImportModal.tsx` (`parseAssColor` / `getImportedSpeakerStyle` and
+    the annotation-name rule); the `[V4+ Styles]`/`[V4 Styles]` parser is an original zero-dependency
+    implementation.
+  - Bubble snapshot `src/snapshot/**` (`BubbleSnapshotComposition.tsx`, `Root.tsx`, `types.ts`) and
+    `src/core/snapshot.ts` / worker snapshot job adapt the layout, background modes, avatar and
+    inline-image rules of upstream `src/components/BubbleSnapshotModal.tsx`, and the export
+    sizing/two-pass capture approach of `electron/main.ts` (`render-html-to-png`, including
+    `ceil(width)` / `round(size * scale)` and transparent capture semantics), with Electron offscreen
+    windows replaced by Remotion `renderStill` passes; see `docs/decisions/12-bubble-snapshot.md`.
 - Changes made in this repository: Electron / electron-builder / node-pty / biliup integration
   removed; media/export pipeline rewritten for headless Node; CLI added. See
-  `docs/decisions/` for the rationale of each change.
+  `docs/decisions/` for the rationale of each change (ASS mapping/export: decision 11; bubble
+  snapshot: decision 12).
 
 ## Third-party assets
 

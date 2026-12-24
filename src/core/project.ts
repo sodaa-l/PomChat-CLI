@@ -304,6 +304,8 @@ export interface LoadProjectOptions {
   range?: { start: number; end: number };
   onWarning?: (message: string) => void;
   requireExistingRange?: boolean;
+  /** Set false for snapshot rendering, which does not need the audio track. Default true. */
+  requireAudio?: boolean;
 }
 
 export const loadProject = (projectFilePath: string, options: LoadProjectOptions = {}): LoadedProject => {
@@ -356,7 +358,7 @@ export const loadProject = (projectFilePath: string, options: LoadProjectOptions
   }
 
   const audioPath = resolveProjectResourcePath(projectDir, parsed.audioPath);
-  if (audioPath && !isRemoteValue(audioPath) && !fs.existsSync(audioPath)) {
+  if (audioPath && !isRemoteValue(audioPath) && !fs.existsSync(audioPath) && options.requireAudio !== false) {
     throw new ProjectError(`Audio file not found: ${audioPath}`, 'PROJECT_MISSING_AUDIO');
   }
 

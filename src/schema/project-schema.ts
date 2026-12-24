@@ -138,12 +138,14 @@ export const buildProjectSchema = () => {
         type: 'object',
         description:
           'Upstream UI state (usually stripped on save). ui.fontPresets is read as a legacy font-preset source; ' +
-          'ui.presets / ui.annotationPresets are desktop-compatible preset collections; other ui.* keys (themeColor, ' +
-          'secondaryThemeColor, isDarkMode, uiFontScale, bubbleSnapshot*) are UI-only and do not affect video rendering.',
+          'ui.presets / ui.annotationPresets are desktop-compatible preset collections; ui.bubbleSnapshot* control ' +
+          'the headless `pomchat snapshot` bubble long-image renderer (not video render/still); other ui.* keys ' +
+          '(themeColor, secondaryThemeColor, isDarkMode, uiFontScale, …) are UI-only and do not affect rendering.',
         properties: {
           fontPresets: { $ref: '#/$defs/fontPresetMap' },
           presets: { type: 'object', additionalProperties: presetPayloadSchema() },
           annotationPresets: { type: 'object', additionalProperties: presetPayloadSchema() },
+          ...Object.fromEntries(STYLE_FIELDS_BY_DOMAIN.snapshot.map((entry) => [entry.key, schemaForField(entry)])),
         },
         additionalProperties: true,
       },

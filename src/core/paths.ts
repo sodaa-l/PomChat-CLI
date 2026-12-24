@@ -44,6 +44,7 @@ const findPackageRoot = (): string => {
 export const PACKAGE_ROOT = findPackageRoot();
 
 export const REMOTION_ENTRY_POINT = path.join(PACKAGE_ROOT, 'src', 'remotion', 'Root.tsx');
+export const SNAPSHOT_ENTRY_POINT = path.join(PACKAGE_ROOT, 'src', 'snapshot', 'Root.tsx');
 
 export const readPackageVersion = (): string => {
   try {
