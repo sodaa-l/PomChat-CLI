@@ -1,0 +1,279 @@
+# pomchat-cli
+
+PomChat 渲染核的无头 CLI：读取上游 PomChat 的 `.pomchat` 工程（JSON），用普通 Node + Remotion 输出
+MP4 / MOV（ProRes 4444 alpha）/ WebM（VP8 alpha）或 PNG 静帧。**不依赖 Electron**。基于
+[AlanWanco/PomChat](https://github.com/AlanWanco/PomChat)（MIT），来源与移植说明见
+[`NOTICE.md`](./NOTICE.md)，许可见 [`LICENSE`](./LICENSE)。
+
+- 开发/架构/约定/已知坑/决策索引：[`docs/DEVELOPMENT.md`](./docs/DEVELOPMENT.md)
+- 面向 AI agent 的浓缩指南：[`docs/AGENT_GUIDE.md`](./docs/AGENT_GUIDE.md)
+- CLI / Schema / 错误码完整契约：[`docs/decisions/07-agent-cli-schema.md`](./docs/decisions/07-agent-cli-schema.md)
+
+## 环境与安装
+
+- Node ≥ 24，npm（本机验证：Node v24.22.1 / npm 11.19.1，Windows x64）
+- 依赖固定 Remotion `4.0.550` / React `19.2.4`；Chrome Headless Shell 与 FFmpeg/FFprobe 由 Remotion 提供
+  （不需要另装）。
+
+```bash
+npm install
+npm run build
+# 可选：注册全局 pomchat 命令
+npm link
+```
+
+> CLI 运行 `dist/` 而不是 TS；**修改源码后必须 `npm run build`**。以下示例统一用 `node bin/pomchat.mjs`，
+> `npm link` 后可直接替换为 `pomchat`。
+
+## 命令总表
+
+| 命令 | 作用 | 是否启动浏览器/渲染 | 主要选项 |
+| --- | --- | --- | --- |
+| `init [<dir-or-file>]` | 生成最小完整可校验工程 | 否 | `--name` `--audio` `--force` `--json` |
+| `validate <project>` | 纯静态校验，一次收集全部 errors/warnings | 否 | `--json` |
+| `info <project>` | 工程摘要（时长/帧数/字幕/说话人/图层/导出字段） | 否 | `--json` |
+| `schema` | 输出自包含 JSON Schema（draft 2020-12） | 否 | `--out <file>` `--json` |
+| `doctor` | 环境体检（版本、ffmpeg/ffprobe、浏览器） | 仅 `--ensure-browser` 可能下载浏览器 | `--ensure-browser` `--json` |
+| `render <project> -o <out>` | 渲染视频（MP4 / MOV alpha / WebM alpha） | 是（首次自动下载浏览器） | `--range` `--quality` `--hardware` `--concurrency` `--json` |
+| `still <project> -o <out>` | 渲染单帧 PNG（始终不透明） | 是 | `--time` 或 `--frame`、`--range`、`--json` |
+| `help` / `-h` / `--help` | 打印帮助；配合 `--json` 输出单个 JSON help 信封 | 否 | `--json` |
+| `version` / `-V` / `--version` | 打印版本号（仅顶层位置生效） | 否 | `--json` |
+
+选项一览：
+
+| 选项 | 适用命令 | 说明 |
+| --- | --- | --- |
+| `-o, --output <file>` | `render` `still` | 输出文件；父目录自动创建；同目录写临时 `.part` 后原子替换 |
+| `--time <seconds>` | `still` | 导出区间内的秒数（默认 0）；`frame = clamp(round(time×fps), 0, 末帧)` |
+| `--frame <n>` | `still` | 精确 composition 帧号（整数 ≥ 0），与 `--time` 互斥；越界报 `CLI_TIME_OUT_OF_RANGE` |
+| `--range <start-end>` | `render` `still` | 覆盖工程 `exportRange`（秒，如 `1-3.5`）；`still` 的 `--time` 相对区间起点 |
+| `--quality fast\|balance\|high` | `render` | 覆盖 `exportQuality`（crf 28/20/14，preset fast/veryfast/ultrafast） |
+| `--hardware auto\|gpu\|cpu` | `render` | 覆盖 `exportHardware`；失败按上游策略回退 |
+| `--concurrency <n>` | `render` | 正整数，覆盖并发帧渲染数（并行分段时被夹取到每段上限） |
+| `--name <title>` | `init` | 设置 `projectTitle`；缺省取目标目录/文件名；空白报 `CLI_INVALID_OPTION`（退出 1） |
+| `--audio <path>` | `init` | 校验源文件存在并复制到 `<project>/assets/<basename>`，写入相对 `audioPath` |
+| `--force` | `init` | 允许覆盖已有工程文件/同名音频资产（默认报 `CLI_TARGET_EXISTS`，退出 1） |
+| `--out <file>` | `schema` | 写 Schema 文件（自动建父目录）；失败报 `CLI_OUTPUT_WRITE_FAILED`（退出 1） |
+| `--ensure-browser` | `doctor` | 缺失时下载 Remotion 托管 Chrome Headless Shell |
+| `--json` | 全部 | stdout 只输出单个 JSON 对象；可放在子命令前、后或中间 |
+
+## 给 AI agent 的 quickstart
+
+推荐闭环：**`schema` → 写/改 `.pomchat` → `validate --json` 修到 `valid:true` → `info --json` →
+`still --frame` 抽帧 → `render --json`**。更细的字段与排错说明见
+[`docs/AGENT_GUIDE.md`](./docs/AGENT_GUIDE.md)。
+
+```bash
+# 1) 输出格式说明（stdout 是纯 JSON Schema，可直接重定向）
+node bin/pomchat.mjs schema > pomchat.schema.json
+
+# 2) 从模板起步（可选带音频；不传 --audio 则生成静音模板并提示如何补音频）
+node bin/pomchat.mjs init my-video --name "My Video" --audio examples/demo/assets/demo-audio.m4a --json
+
+# 3) 编辑 my-video/project.pomchat（speakers / content / background / exportRange / audioPath）
+#    或直接按 pomchat.schema.json 生成工程 JSON
+
+# 4) 静态校验（不启动浏览器）；按 errors[].path / message 修到 valid=true
+node bin/pomchat.mjs validate my-video/project.pomchat --json
+
+# 5) 确认摘要（时长、帧数、说话人、图层、缺失资源、导出字段）
+node bin/pomchat.mjs info my-video/project.pomchat --json
+
+# 6) 抽帧检查画面（精确帧号，无需整片渲染）
+node bin/pomchat.mjs still my-video/project.pomchat -o .tmp/check.png --frame 30 --json
+
+# 7) 出片（--range 可只渲染片段做快速验证）
+node bin/pomchat.mjs render my-video/project.pomchat -o out.mp4 --json
+```
+
+### 最短可跑示例
+
+不依赖 `init` 模板，30 行以内的最小合法工程（10fps / 320x180 / 2s / 1 个说话人 / 1 条字幕，无音频）：
+
+```bash
+cat > minimal.pomchat <<'EOF'
+{
+  "projectTitle": "Minimal",
+  "fps": 10,
+  "dimensions": { "width": 320, "height": 180 },
+  "exportRange": { "start": 0, "end": 2 },
+  "speakers": {
+    "A": { "name": "Speaker A", "side": "left" }
+  },
+  "content": [
+    { "start": 0.2, "end": 1.8, "speaker": "A", "text": "Hello from **pomchat-cli**" }
+  ]
+}
+EOF
+
+node bin/pomchat.mjs validate minimal.pomchat --json          # valid:true，退出 0
+node bin/pomchat.mjs info minimal.pomchat --json              # 320x180 / 10fps / 20 帧 / 2s
+node bin/pomchat.mjs still minimal.pomchat -o minimal.png --frame 10 --json
+node bin/pomchat.mjs render minimal.pomchat -o minimal.mp4 --quality fast --hardware cpu --concurrency 2 --json
+```
+
+省略的可选字段按 `loadProject` 默认值处理（`background`、`audioPath`、`exportFormat: mp4`、气泡样式等）；
+`fps`、`dimensions`、`exportRange`、`speakers`、`content` 在 `validate` 中是必填项。
+
+### 给 AI agent 的约定摘要
+
+- **`--json` 单 JSON 信封**：stdout 只有一个 JSON 文档，进度/警告走 stderr 或 JSON 的 `warnings` 字段。
+  成功为 `{ok:true, command, ...}`；失败为 `{ok:false, command, error:{code, message}}`，`command` 是真实
+  子命令（无法确定时为 `null`）。例外：`validate` 失败仍输出完整校验报告
+  `{ok:false, command:"validate", valid:false, errors:[...]}`；`--help --json`、`help --json`、裸 `--json`
+  输出 `{ok:true, command:"help", help:"..."}`。
+- **退出码**：
+
+  | 退出码 | 含义 |
+  | --- | --- |
+  | 0 | 成功；`validate` 无 error（可带 warning）；`info` 只要文件可解析为 JSON 对象即 0（`valid:false` 在 JSON 中） |
+  | 1 | 运行/校验/工程错误：文件不可读、JSON 非法、`validate` 有 error、缺失资源、渲染失败、`CLI_TIME_OUT_OF_RANGE`、`CLI_TARGET_EXISTS`、`CLI_OUTPUT_WRITE_FAILED`、`CLI_INVALID_OPTION` |
+  | 2 | 用法错误 `CLI_USAGE`：未知命令/选项、缺参数、缺 `-o`、非法/负数/空/小数选项值、`--time` 与 `--frame` 同用、`render --frame`、子命令内 `--version` |
+  | 130 | `render`/`still` 被 SIGINT/SIGTERM 取消（`EXPORT_CANCELLED`） |
+
+- **常用错误码**：`PROJECT_NOT_FOUND` / `PROJECT_INVALID_JSON` / `PROJECT_INVALID_SHAPE` /
+  `PROJECT_MISSING_FIELD` / `PROJECT_INVALID_TYPE` / `PROJECT_INVALID_VALUE` / `PROJECT_INVALID_RANGE` /
+  `PROJECT_UNKNOWN_SPEAKER` / `PROJECT_MISSING_AUDIO`（error，退出 1）；`PROJECT_MISSING_ASSET`（背景/slide
+  图片、头像、字体、`content[].text` 本地 Markdown 图片缺失，warning）；`PROJECT_AUDIO_VIZ_NO_AUDIO`
+  （有 `audio-viz` 图层但无音频，warning，path 精确到 `background.slides[i]`）。CLI 侧：
+  `CLI_USAGE`（2）、`EXPORT_CANCELLED`（130）、`CLI_INVALID_OPTION` 是退出 1 特例（`init` 空白 `--name`/
+  目标为目录等；其余非法选项值走 `CLI_USAGE` 退出 2）、`CLI_MISSING_OUTPUT` 仅在直接调用核心 API 时出现
+  （CLI 缺 `-o` 是 `CLI_USAGE` 退出 2）。
+- **资源路径**：`audioPath`、`background.image`、`background.slides[].image`、`speakers.*.avatar`、
+  `fontPresets.*.filePath` 以及 `content[].text` 中的 Markdown 图片相对路径，一律相对 `.pomchat` 所在目录
+  解析；也接受绝对路径、`file://`、`http(s)://`、`data:`（`blob:` 不支持）。**移动工程要连同资源一起移动**。
+- **工作流纪律**：`validate` 有 error 时先修复再渲染；`validate` 通过不保证渲染成功（网络/字体/编码器仍可能
+  失败），但能挡住绝大多数格式错误。`still` 始终输出不透明 PNG；精确帧号用 `--frame`，秒数用 `--time`
+  （恰好等于时长会 clamp 到末帧，超出报 `CLI_TIME_OUT_OF_RANGE`）。
+- **取消**：`render`/`still` 运行中收到 `SIGINT`/`SIGTERM` 会取消导出、清理临时文件；`--json` 输出
+  `{ok:false, command:"render"|"still", error:{code:"EXPORT_CANCELLED", message:"Export cancelled"}}`，
+  退出码 130；重复信号忽略。
+- **注意**：`--version`/`-V` 只在顶层位置生效，出现在子命令参数里是 `CLI_USAGE`（退出 2）；`--help` 可在
+  任意位置请求帮助。
+
+## 命令行为细节
+
+- **`init [<dir-or-file>]`**：生成 30fps / 1280x720 / 6s 的最小完整工程。省略目标 →
+  `./pomchat-project/project.pomchat`；目录模式（不以 `.pomchat`/`.json` 结尾）→ `<dir>/project.pomchat`；
+  `.pomchat`/`.json` 结尾 → 文件模式。`--audio <path>` 复制音频到 `<project>/assets/<basename>` 并写入
+  相对 `audioPath`（源不存在报 `PROJECT_NOT_FOUND`）；不传则 `audioPath` 为空串，`nextSteps` 提示补音频。
+  已存在工程文件或同名资产且未传 `--force` → `CLI_TARGET_EXISTS`（退出 1），不写任何文件。写入后自动
+  执行校验，JSON 字段：`project`、`title`、`created`、`audio:{path,source,copied}|null`、`valid`、`errors`、
+  `warnings`、`summary`、`nextSteps`。
+- **`validate <project>`**：纯静态（不启动浏览器、不 bundle、不渲染、不联网、不下载头像）。校验必填字段/
+  类型/枚举/数值范围/时间倒挂（`end <= start`，含 `exportRange`、content、slides）/未知 speaker（隐式
+  `ANNOTATION` 除外）/颜色/本地资源存在性；一次收集全部问题。输出
+  `{ok,command:"validate",project,valid,errors:[{code,path,message}],warnings,summary}`；无 error（可带
+  warning）退出 0，有 error 退出 1，用法错误退出 2。坏文件/非法 JSON/顶层非对象也是该报告形状（`errors[0]`
+  为 `PROJECT_*` 码）。
+  - 颜色接受 hex（3/4/6/8 位）、带数值参数的 `rgb()/rgba()/hsl()/hsla()`、35 个常见小写 CSS 命名色
+    （`white`、`black`、`red`、`transparent` 等）；`notacolor`、`brandBlue`、`rgb(a)` 会被拒绝。
+  - 资源：本地 `audioPath` 不存在 = **error**（`PROJECT_MISSING_AUDIO`）；背景/slide 图片、头像、字体、
+    `content[].text` 内本地 Markdown 图片缺失 = **warning**（`PROJECT_MISSING_ASSET`）；远程 URL 不探测。
+    有 `audio-viz` 图层但无 `audioPath` 时每个 audio-viz slide 各记一条 `PROJECT_AUDIO_VIZ_NO_AUDIO`
+    （path 为 `background.slides[i]`）。
+  - 不检查 content/slide 时间是否落在 `exportRange` 内（上游允许时间轴超出裁剪区间）；不探测远程 URL
+    可达性（含 Markdown 内联图片 `http(s)` 地址）。
+- **`info <project>`**：不渲染的工程摘要：标题、分辨率、fps、`exportRange`、时长/帧数（与 composition 同
+  规则）、字幕条数、说话人名单、图层统计（image/text/audioViz）、背景类型（none/image/gif/video）、音频与
+  audio-viz、导出归一化字段、errors/warnings。字段非法但 JSON 可解析为对象时仍输出摘要、`valid:false`、
+  退出 0（缺省按 `loadProject` 规则回退）；文件不可读/非法 JSON/顶层非对象走通用错误信封、退出 1。
+- **`schema`**：输出 draft 2020-12 自包含工程 JSON Schema（`$id: urn:pomchat:schema:project:0.2.0`，24 个
+  顶层属性、11 个 `$defs`，`$ref` 全部本地）。默认 stdout 打印纯 schema JSON；`--json` 输出
+  `{ok:true,command:"schema",schema}`；`--out <file>` 写文件（非 JSON 时 stdout 打印写入路径）。非空字符串
+  字段同时带 `minLength:1` 与 `pattern:"\\S"`，与 validate 的 `trim()` 语义一致；顶层
+  `additionalProperties:true` 兼容未知/上游字段。
+- **`doctor`**：报告版本、平台、包根、缓存目录、Remotion/React 版本、ffmpeg/ffprobe 路径/来源/版本、浏览器
+  状态与 warnings；`--ensure-browser` 会下载缺失的托管 Chrome Headless Shell。缺浏览器只记 warning
+  （首次渲染会自动下载）；ffmpeg/ffprobe 缺失或 `--ensure-browser` 失败 → `ok:false`、退出 1。
+- **`render <project> -o <out>`**：按工程 `exportRange`（或 `--range`）导出；同名临时 `.part` 写完后原子
+  替换，失败清理临时产物。输出扩展名决定透明格式：`-o *.mov` → `mov-alpha`（ProRes 4444 + `yuva444p*`），
+  `-o *.webm` → `webm-alpha`（VP8 + `tag:alpha_mode=1`，音频 Opus），其他扩展名沿用工程 `exportFormat`
+  （`mp4` / `mov-alpha` / `webm-alpha`）。本地音频走 ffmpeg post-mux（能 `-c copy` 则保留源音轨，否则回退
+  PCM；用 `--range` 或 `exportRangeCustomized:true` 时非 `webm-alpha` 强制 `pcm-16` 无损裁剪，剪辑尾部无
+  AAC padding；不裁剪的 AAC copy 可能比视频长约 1 帧）。纯静态场景走 `renderFrames` + ffconcat 静态帧复用。
+  并行分段只在工程设置 `exportParallelSegments:true` 且输出非 alpha 时启用（默认 `false`，CLI 无强制开关；
+  每段并发上限 `min(4, floor(cpu/2))`，`--concurrency` 只能下调不能突破；`still` 强制关闭；本机 16s 对比
+  双 worker 未提速，详见决策 08）。JSON 字段含 `outputPath`、`elapsedMs`、`realTimeFactor`、`message`、
+  `renderDiagnostics`（编码器、captureMode、audioPipeline/audioMuxMode、outputMedia 等）、`warnings`。
+- **`still <project> -o <out>`**：渲染单帧不透明 PNG（忽略工程 alpha 格式；`still --transparent` 尚未
+  实现）。`--time <seconds>` 相对导出区间起点，`frame = clamp(round(time×fps), 0, durationInFrames-1)`；
+  `--frame <n>`（整数 ≥ 0，与 `--time` 互斥）按 composition 帧号精确对齐，越界报
+  `CLI_TIME_OUT_OF_RANGE`（退出 1）；`--time` 恰好等于时长时 clamp 到末帧，超出才报错；负数/空串/小数等
+  非法取值统一 `CLI_USAGE`（退出 2）。`--range` 可覆盖区间并影响帧号映射。JSON 含 `frame`、`fps`、
+  `width`、`height`、`durationInFrames`、`requestedTimeSeconds`、`compositionTimeSeconds`、`elapsedMs`、
+  `browserGl`、`warnings`，`--frame` 模式额外带 `requestedFrame`。
+
+## 样例与验证
+
+- **`examples/demo/demo.pomchat`**：纯合成样例（1280x720 / 30fps / 8s）：背景 PNG、两个 PNG 头像、ffmpeg
+  合成的 AAC 音频、三个说话人（左侧/右侧/顶部注释气泡）、带 Markdown 的字幕、标题文字图层与频谱音频
+  可视化图层。重新生成：`node scripts/make-example.mjs`（需系统 ffmpeg）。
+- **`examples/parity/`**：上游能力回归样例（960x540 / 24fps / 2.5s），每个工程覆盖一项能力：字体预设
+  （`font.pomchat`，使用 OFL 1.1 的 JetBrains Mono，同时复用于透明导出检查）、背景视频、GIF 头像 + 气泡
+  内联 GIF、多轨布局、Markdown 本地图片。来源与许可见 [`examples/parity/README.md`](./examples/parity/README.md)
+  与 `examples/parity/fonts/SOURCE.md`。
+
+验证脚本（耗时为本机 Windows x64 / Node 24.22.1 参考值，随 CPU 与缓存变化；多数脚本含真实渲染）：
+
+```bash
+npm test              # CLI 契约测试（28 项，scripts/test-cli.mjs，约 18s；需先 npm run build）
+npm run smoke         # e2e：doctor → still → render → ffprobe 断言，产物在 .tmp/smoke/
+npm run smoke:parity  # 上游能力回归（5 个样例 + mov-alpha/webm-alpha + 单/双段一致性，约 50s）
+npm run smoke:cancel  # 核心取消 API（预取消/渲染中/静帧/并行/取消后再渲染）
+npm run qa            # 独立 QA 验收脚本（scripts/qa-acceptance.mjs，约 46s，清空重建 .tmp/qa/acceptance）
+```
+
+> 现有实测记录（2026-12-24）：`npm test` 28/28 通过；`npm run qa` 41 PASS / 0 FAIL / 0 KNOWN；
+> `npm run smoke:parity` 5 个样例 + alpha + 单双段一致性全部通过。文档整合轮只重跑了轻量命令与少量
+> `still`，未重跑 `render`/上述重脚本（render 耗时引用既有实测：demo 8s 约 6s，2.4s/320x180 CPU 片段
+> 约 4s）。
+
+## 环境变量与缓存
+
+| 变量 | 说明 |
+| --- | --- |
+| `POMCHAT_CACHE_DIR` | 缓存根覆盖（测试/CI 建议指向隔离临时目录） |
+| `POMCHAT_BROWSER_EXECUTABLE` | 指定 Chrome/Chromium 可执行文件，跳过托管浏览器下载 |
+| `POMCHAT_FFMPEG` / `POMCHAT_FFPROBE` | 指定 ffmpeg / ffprobe 二进制（必须存在） |
+| `POMCHAT_ROOT` | 覆盖包根探测（测试/以其他目录调用核心 API 时使用；一般不需要） |
+
+默认缓存根为 `~/.config/pomchat-cli/cache/`（Remotion bundle、GIF/背景视频转码、远端头像缓存、macOS
+修补 compositor）；托管浏览器位于 `<包根>/node_modules/.remotion/chrome-headless-shell/`。首次渲染会自动
+下载浏览器并构建 Remotion bundle（较慢），之后复用缓存；离线环境请先在有网时运行
+`doctor --ensure-browser`，或设置 `POMCHAT_BROWSER_EXECUTABLE`。
+
+## 平台与已知限制
+
+- **平台**：仅 Windows x64 + Node 24.22.1 实机验证。macOS compositor 修补与 Linux 路径按上游代码移植但未
+  实机验证；Linux 下 Remotion 4.0.550 已无条件传入 `--no-sandbox`（代码核查，未实机跑）。
+- **`still --transparent` 未实现**：静帧始终不透明；透明输出请用 `render -o out.mov` / `-o out.webm`。
+- **导出日志文件未移植**：`exportLogEnabled` 不写 `~/.config` 日志，诊断只在返回值/JSON 中。
+- **桌面端功能不在范围**：编辑/预览 UI、ASS 导入（`assPath` 被忽略，`content` 才是渲染数据源）、
+  资源导入/迁移、biliup 投稿等。
+- **并行分段**：仅工程显式 `exportParallelSegments:true` 且非 alpha 时启用，默认关闭；现有 16s 对比
+  双 worker 略慢于单 worker，性能收益强依赖负载；分段 B 与单段存在有损编码级差异（SSIM ≥ 0.9977）。
+- **校验边界**：`validate` 不检查 content/slide 时间是否在 `exportRange` 内，不探测远程 URL，不保证渲染
+  一定成功；`blob:` 资源无法在渲染时加载；`exportRange` 必须 `end > start`。
+- **取消范围**：仅 `render`/`still` 支持 `SIGINT`/`SIGTERM` 取消（退出 130）；其他命令是同步短操作。
+
+## 目录结构
+
+```
+bin/pomchat.mjs         CLI 启动器（检查 dist/cli.js 后 import）
+src/cli/                参数解析、命令分发、进度/摘要/JSON 输出、SIGINT/SIGTERM → AbortSignal 接线
+src/core/               Node 侧导出管线：
+                        project / export / parallel / worker / media-prep / media-server /
+                        static-frames / audio-viz / remote-assets / binaries / paths / doctor
+                        + 静态命令：validate / info / init
+src/schema/             工程 JSON Schema 与共享枚举/范围/默认值（constants / project-schema）
+src/remotion/           上游 Remotion 组合（原样移植）
+src/components/chat/    上游气泡组件 SharedChatBubbles.tsx
+src/fontPresets.ts      上游字体预设工具
+src/utils/              头像占位符
+examples/demo/          合成样例工程与素材
+examples/parity/        上游能力回归样例（字体/背景视频/GIF/多轨/Markdown 图片）
+fixtures/               测试用工程与资源（valid / invalid / render / assets）
+scripts/                build / smoke / make-example / test-cli / qa-acceptance / smoke-parity / smoke-cancel
+docs/                   DEVELOPMENT.md、AGENT_GUIDE.md 与 decisions/NN-*.md
+```

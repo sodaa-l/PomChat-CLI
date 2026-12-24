@@ -1,0 +1,19 @@
+{
+  "fps": "30",
+  "dimensions": { "width": "1280", "height": 0 },
+  "exportRange": { "start": "0", "end": 8 },
+  "exportFormat": "avi",
+  "exportQuality": "ultra",
+  "exportHardware": "tpu",
+  "background": { "image": 42, "blur": -1, "fit": "stretch", "slides": "nope" },
+  "chatLayout": { "maxVisibleBubbles": 0, "animationStyle": "spin", "timestampColor": "#ZZZZZZ" },
+  "speakers": {
+    "A": {
+      "side": "up",
+      "style": { "opacity": 2, "fontSize": 0, "bgColor": 123, "trackIndex": 0 }
+    }
+  },
+  "content": [
+    { "start": 0, "end": 1, "speaker": "A", "text": 123, "type": "image", "visible": "yes" }
+  ]
+}

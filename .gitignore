@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.ref/
+.cache/
+.tmp/
+out/
+*.log
+*.tsbuildinfo

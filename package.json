@@ -1,0 +1,52 @@
+{
+  "name": "pomchat-cli",
+  "version": "0.1.0",
+  "description": "Headless CLI renderer for PomChat projects (.pomchat): Remotion composition + plain Node export pipeline, no Electron.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "pomchat": "bin/pomchat.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "src/remotion",
+    "src/components",
+    "src/fontPresets.ts",
+    "src/utils",
+    "LICENSE",
+    "NOTICE.md",
+    "docs",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pomchat": "node bin/pomchat.mjs",
+    "doctor": "node bin/pomchat.mjs doctor",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:parity": "node scripts/smoke-parity.mjs",
+    "smoke:cancel": "node scripts/smoke-cancel.mjs",
+    "qa": "node scripts/qa-acceptance.mjs",
+    "test": "node --test scripts/test-cli.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.550",
+    "@remotion/gif": "4.0.550",
+    "@remotion/renderer": "4.0.550",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "remotion": "4.0.550"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.0",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "projectTitle": "Tiny Render",
+  "fps": 4,
+  "dimensions": { "width": 160, "height": 90 },
+  "exportRange": { "start": 0, "end": 1 },
+  "background": { "image": "", "blur": 0, "brightness": 1, "fit": "cover", "position": "center", "slides": [] },
+  "audioPath": "",
+  "exportFormat": "mp4",
+  "exportQuality": "fast",
+  "exportHardware": "cpu",
+  "chatLayout": {
+    "paddingTop": 0,
+    "paddingBottom": 8,
+    "paddingX": 8,
+    "paddingLeft": 8,
+    "paddingRight": 8,
+    "bubbleScale": 0.4,
+    "bubbleMaxWidthPercent": 70,
+    "bubbleLineHeight": 1.2,
+    "avatarSize": 24,
+    "speakerNameSize": 10,
+    "timestampSize": 8,
+    "animationStyle": "none",
+    "animationDuration": 0,
+    "maxVisibleBubbles": 1,
+    "showAvatar": false,
+    "showSpeakerName": false,
+    "showTimestamp": false,
+    "interruptionEnabled": false,
+    "showMeta": false,
+    "compactMode": false,
+    "compactSpacing": 4,
+    "independentTracksEnabled": false,
+    "trackCount": 1
+  },
+  "speakers": {
+    "A": {
+      "name": "A",
+      "avatar": "",
+      "side": "left",
+      "type": "speaker",
+      "showAvatar": false,
+      "style": { "bgColor": "#2563eb", "textColor": "#ffffff", "fontSize": 12, "borderRadius": 8, "paddingX": 6, "paddingY": 4, "margin": 4 }
+    }
+  },
+  "content": [
+    { "start": 0, "end": 1, "speaker": "A", "type": "text", "text": "tiny", "visible": true, "clearBubblesBefore": false }
+  ]
+}

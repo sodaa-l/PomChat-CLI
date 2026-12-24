@@ -1,0 +1,13 @@
+{
+  "fps": 30,
+  "dimensions": { "width": 1280, "height": 720 },
+  "exportRange": { "start": 0, "end": 2 },
+  "audioPath": "",
+  "background": {
+    "slides": [
+      { "type": "audio-viz", "start": 0, "end": 2, "audioVizBars": 40 }
+    ]
+  },
+  "speakers": { "A": {} },
+  "content": []
+}

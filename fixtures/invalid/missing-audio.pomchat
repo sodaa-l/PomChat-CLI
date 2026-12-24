@@ -1,0 +1,8 @@
+{
+  "fps": 30,
+  "dimensions": { "width": 1280, "height": 720 },
+  "exportRange": { "start": 0, "end": 2 },
+  "audioPath": "assets/missing.m4a",
+  "speakers": { "A": {} },
+  "content": []
+}

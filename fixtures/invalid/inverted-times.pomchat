@@ -1,0 +1,14 @@
+{
+  "fps": 30,
+  "dimensions": { "width": 1280, "height": 720 },
+  "exportRange": { "start": 5, "end": 2 },
+  "speakers": { "A": {} },
+  "content": [
+    { "start": 2, "end": 1, "speaker": "A", "text": "inverted" }
+  ],
+  "background": {
+    "slides": [
+      { "type": "text", "text": "inverted slide", "start": 3, "end": 1 }
+    ]
+  }
+}

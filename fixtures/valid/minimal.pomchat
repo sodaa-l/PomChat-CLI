@@ -1,0 +1,12 @@
+{
+  "projectTitle": "Minimal Valid",
+  "fps": 30,
+  "dimensions": { "width": 640, "height": 360 },
+  "exportRange": { "start": 0, "end": 2 },
+  "speakers": {
+    "A": { "name": "Alice", "side": "left", "type": "speaker" }
+  },
+  "content": [
+    { "start": 0.2, "end": 1.8, "speaker": "A", "type": "text", "text": "Hello" }
+  ]
+}
